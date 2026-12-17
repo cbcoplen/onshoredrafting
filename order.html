@@ -70,6 +70,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
 .btn.ghost{background:transparent;color:var(--blue)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .err{color:var(--red);font-size:14px;margin-top:10px;min-height:1em}
+.flags{display:grid;gap:10px;margin-top:18px}.flag{border:1px solid var(--line);border-left:4px solid #8a94a6;border-radius:8px;padding:10px 14px;background:var(--paper)}.flag b{font-size:14px}.flag p{margin:4px 0 6px;font-size:14px;line-height:1.45}.flag.stop{border-left-color:var(--red);background:light-dark(#fff6f4,#2a1714)}.flag.confirm{border-left-color:#c98a1a;background:light-dark(#fffaf0,#2a2214)}.flag.note{border-left-color:var(--blue)}.flag .ack{display:flex;gap:8px;align-items:center;font-size:14px;font-weight:600;cursor:pointer}.flag .ack input{width:18px;height:18px;margin:0}
 .err ul{margin:4px 0 0;padding-left:20px}
 .up{border:1.5px dashed var(--line);border-radius:8px;padding:14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;margin-bottom:10px}
 .up.ok{border-style:solid;border-color:var(--blue)}
@@ -105,12 +106,14 @@ aside{position:sticky;top:16px}
 .tot{background:var(--paper);color:var(--ink);padding:16px 20px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;font-size:15px}
 .tot .big{font-family:"Barlow Condensed",sans-serif;font-size:34px;line-height:1;white-space:nowrap}
 .tot small{grid-column:1/-1;color:var(--mute);font-size:13px}
+.tot .vol{color:var(--ink);font-weight:600}
+.tot a.ask{grid-column:1/-1;color:var(--blue);font-size:14px;font-weight:600;min-height:24px}
 .empty{padding:0 20px 20px;opacity:.85}
 </style>
 </head><body>
 
 <header>
-  <div class="top"><div class="brand"><svg id="logo" viewBox="0 0 100 37.13" role="img" aria-label="CNC, C &amp; N Coplen Consultants, LLC"></svg><h1>Order a drawing set</h1></div><div class="tag"><p>Civil site drawing sets. AI drafts it, a designer checks it, your engineer seals it.</p><div class="ai"><i aria-hidden="true"></i>Powered by AI<span>Checked by CNC</span></div></div></div>
+  <div class="top"><div class="brand"><svg id="logo" viewBox="0 0 100 37.13" role="img" aria-label="CNC, C &amp; N Coplen Consulting, LLC"></svg><h1>Order a drawing set</h1></div><div class="tag"><p>Civil site drawing sets. AI drafts it, a designer checks it, your engineer seals it.</p><div class="ai"><i aria-hidden="true"></i>Powered by AI<span>Checked by CNC</span></div></div></div>
   <nav class="steps" id="steps"></nav>
 </header>
 <main>
@@ -208,6 +211,9 @@ const GROUPS={A:'Project and title block',B:'Tower',C:'Carriers and antennas',D:
 const oneLine=s=>String(s??'').replace(/[\r\n]+/g,'; ').replace(/\s+/g,' ').trim();
 const today=()=>{const d=new Date(),p=v=>String(v).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`};
 
+/* Flat prices by set, all sheets included. build_site.py fills this from its FLAT table; a set not in it is priced
+   as base + PER a sheet. An entry with each is base for up to over units of field, plus each for every unit past it. */
+const FLAT={tower:{base:1500},sub:{base:2500,each:40,field:'lots',over:20,unit:'lots',one:'lot'},retail:{base:3000},clear:{base:600},earth:{base:1000},swppp:{base:1000}};
 /* ---- Every product after the tower: built from order-site-other-products.js by build_site.py ---- */
 const OTHER_PRODUCTS={
  lift:{name:'Lift station',d:'Duplex or triplex submersible station, wet well, valve vault, site',base:2800,
@@ -254,9 +260,9 @@ const OTHER_PRODUCTS={
    {id:'skid_wt',l:'Skid operating weight (kips)',t:'num',show:v=>v.skid!=='No',h:'From the skid maker, 1 to 500'},
    {id:'bearing',l:'Allowable soil bearing (psf)',t:'num',h:'From your geotechnical report, 500 to 10,000. Blank = 1,500, the code\'s value for the weakest soils'},
    {t:'sec',l:'Pipe supports',h:'On the inlet and outlet piping between the skid and where the pipe goes into the ground.'},
-   {id:'sup',l:'Pipe supports to detail (count)',t:'num',h:'0 to 40. Enter 0 or leave blank for none'},
-   {id:'sup_type',l:'Support type',t:'sel',o:['Concrete pier with saddle','Pipe stand on a footing'],show:v=>+v.sup>0},
-   {id:'sup_load',l:'Load on one support (lb)',t:'num',show:v=>+v.sup>0,h:'From your piping engineer, 100 to 50,000. Blank = CONFIRM'},
+   {id:'sup',l:'Pipe supports to detail (count)',t:'num',h:'0 to 40. Blank = we work out the count from the pipe spans (CNC steel book). 0 = supports by others'},
+   {id:'sup_type',l:'Support type',t:'sel',o:['Concrete pier with saddle','Pipe stand on a footing'],show:v=>meterSups(v)>0},
+   {id:'sup_load',l:'Load on one support (lb)',t:'num',show:v=>meterSups(v)>0,h:'From your piping engineer, 100 to 50,000. Blank = CONFIRM'},
    {t:'sec',l:'Station pad and site'},
    {id:'pad_w',l:'Station pad, east-west along the flow (ft)',t:'num',h:'20 to 400. Blank = we size it to fit the skid, supports and gate'},
    {id:'pad_l',l:'Station pad, north-south (ft)',t:'num',h:'20 to 400. Blank = we size it'},
@@ -276,7 +282,7 @@ const OTHER_PRODUCTS={
    ['loads','Skid maker\'s drawing & loads',0,'Outline, bearing points, bolt pattern and weights'],
    ['geo','Geotechnical report',0,'Soil bearing and groundwater for the foundations'],
    ['route','Access road route',0,'A marked-up map or plan, if the route is chosen']],
-  sheets:v=>[['T-1','Title sheet & vicinity map',1],['G-1','General notes & legend',1],['C-1','Plot plan',1],['C-2','Grading & drainage',1],['C-3','Access road plan & profile',+v.road>0],['C-4','Fence & gate details',1],['S-1','Foundation location plan',1],['S-2','Skid foundation details',v.skid!=='No'],['S-3','Pipe support details',+v.sup>0]]},
+  sheets:v=>[['T-1','Title sheet & vicinity map',1],['G-1','General notes & legend',1],['C-1','Plot plan',1],['C-2','Grading & drainage',1],['C-3','Access road plan & profile',+v.road>0],['C-4','Fence & gate details',1],['S-1','Foundation location plan',1],['S-2','Skid foundation details',v.skid!=='No'],['S-3','Pipe support details',meterSups(v)>0]]},
  comp:{name:'Natural gas compressor station',d:'Civil/structural package: station pad, a foundation block for each compressor unit, pipe supports, grading, fence with an emergency exit gate, access road',base:4800,
   f:[{id:'units',l:'Compressor units',t:'sel',o:['1','2','3','4'],req:1,h:'Packaged units, each on its own foundation block'},
    {id:'driver',l:'Driver',t:'sel',o:['Natural gas engine','Electric motor']},
@@ -367,7 +373,7 @@ const OTHER_PRODUCTS={
    ['geo','Geotechnical report',0,'Soil for the dike fill, the floor and the sump'],
    ['route','Access road route',0,'A marked-up map or plan, if the route is chosen']],
   sheets:v=>[['T-1','Title sheet & vicinity map',1],['G-1','General notes & legend',1],['C-1','Plot plan',1],['C-2','Grading & drainage',1],['C-3','Access road plan & profile',+v.road>0],['C-4','Impounding area details',1],['C-5','Fence & gate details',1]]},
- swppp:{name:'Stormwater pollution prevention plan (SWPPP)',d:'SWPPP sheets and the written plan for one construction site in Texas under the TCEQ construction general permit TXR150000: site map, phase maps, erosion and sediment control details, sediment basin when one is needed. The operators sign the plan, file the NOI and inspect the site.',base:1800,
+ swppp:{name:'Stormwater pollution prevention plan (SWPPP)',d:'SWPPP sheets and the written plan for one construction site in Texas under the TCEQ construction general permit TXR150000: site map, phase maps, erosion and sediment control details, sediment basin when one is needed. Includes the SWPPP binder: the full written plan in Word, filled in from your order with its inspection forms and logs. We prepare the documents; your engineer checks them, and the operators sign the plan, file the NOI and inspect the site.',base:1800,adds:[['SWPPP binder',500,'the written plan in Word, filled in from this order, with the site notices, inspection forms and logs, prepared for the operators and their engineer to check and sign. CNC signs and files nothing']],
   f:[{id:'permit',l:'Construction general permit',t:'sel',o:['TCEQ TXR150000 (Texas, 2023)'],h:'Texas only for now'},
    {id:'work',l:'What is being built',t:'text',req:1,h:'In a few words, for example "gravel pad and access road for a compressor station"'},
    {t:'sec',l:'Operators and schedule',h:'The permit has two kinds of operator. Each one signs the plan and files its own NOI. We prepare the plan; we do not file or sign anything.'},
@@ -385,6 +391,7 @@ const OTHER_PRODUCTS={
    {id:'rcv_water',l:'Receiving water',t:'text',req:1,h:'The first creek, river or lake the site drains to'},
    {id:'rcv_seg',l:'TCEQ water quality segment number',t:'text',h:'Of the receiving water, or the one it joins. Blank = CONFIRM on the plan'},
    {id:'impaired',l:'Is that segment on the state impaired waters list?',t:'sel',o:['Not checked yet','Yes','No'],h:'Not checked yet = CONFIRM on the plan'},
+   {id:'impaired_list',l:'Edition of the impaired waters list you checked',t:'text',show:v=>v.impaired==='Yes'||v.impaired==='No',h:'For example: 2024 Texas Integrated Report (TXR150000 II.C.4). Blank = a line to fill in'},
    {id:'soil',l:'Soils',t:'text',h:'Map units and hydrologic soil group from NRCS Web Soil Survey. Blank = CONFIRM on the plan'},
    {t:'sec',l:'Construction exit, staging and support areas'},
    {id:'road_side',l:'Side of the tract on the paved road',t:'sel',o:['South','North','East','West'],h:'The construction exit meets this road'},
@@ -393,6 +400,7 @@ const OTHER_PRODUCTS={
    {id:'stage_l',l:'Staging and laydown area, into the site (ft)',t:'num',h:'20 to 1,000. Blank = 60'},
    {id:'washout',l:'Concrete poured on the site (concrete washout)',t:'sel',o:['Yes','No']},
    {id:'fuel',l:'Fuel or chemicals stored on the site',t:'sel',o:['No','Yes']},
+   {id:'site_chems',l:'Chemicals kept on the site besides fuel',t:'text',show:v=>v.fuel==='Yes',h:'For example: hydraulic fluid, solvents, form release. NONE if only fuel. Blank = a line to fill in'},
    {id:'stock',l:'Soil stockpile',t:'sel',o:['Yes','No']},
    {id:'inlets',l:'Storm inlets on the road downstream of the exit',t:'num',h:'0 to 10, to protect with inlet protection. Blank = 0'},
    {t:'sec',l:'Sediment controls'},
@@ -402,6 +410,7 @@ const OTHER_PRODUCTS={
    {id:'rain_2y24',l:'2-year 24-hour rainfall (in.)',t:'num',h:'NOAA Atlas 14 for the site, 1 to 10. We size the basin from it. Blank = 3,600 cubic ft per disturbed acre'},
    {t:'sec',l:'Phases and stabilization'},
    {id:'phases',l:'Construction phases, in order, separated by ;',t:'text',h:'One to six. We draw a map for each. Blank = clearing and perimeter controls; mass grading; utilities and paving; final stabilization'},
+   {id:'phase_dates',l:'Planned start and end of each phase, in the same order',t:'text',h:'START to END for each phase, separated by ;, for example 2027-02-01 to 2027-03-15; 2027-03-16 to 2027-06-30. Blank = lines to fill in'},
    {id:'insp',l:'Inspection schedule',t:'sel',o:['Every 14 days and after a 0.5 in. storm','Every 7 days'],h:'The operators pick one and keep to it'},
    {id:'stab',l:'Final stabilization of unpaved ground',t:'sel',o:['Seed and mulch','Sod','Hydromulch seeding']},
    {t:'sec',l:'Written plan (the SWPPP binder)',h:'We fill in the binder from this order: plan sections, signature pages, site notice facts, inspection forms and logs. Anything left blank is a highlighted line for the operators to fill in.'},
@@ -411,7 +420,8 @@ const OTHER_PRODUCTS={
    {id:'contractor_contact',l:'General contractor contact: name and phone',t:'text',h:'Blank = a line to fill in'},
    {id:'contractor_auth',l:'General contractor TCEQ authorization number',t:'text',h:'Once TCEQ accepts the NOI. Blank = a line to fill in'},
    {id:'ms4_addr',l:'MS4 operator mailing address',t:'text',h:'Where copies of the NOI, site notice and NOT go. Blank = a line to fill in'},
-   {id:'inspector',l:'Site inspector: name and qualifications',t:'text',h:'Blank = lines to fill in'},
+   {id:'ms4_from',l:'Who sends the MS4 cover letter',t:'sel',o:['Each operator (one letter each)','The owner','The general contractor'],show:v=>v.role!=='Both, as one shared plan',h:'The binder prints a draft letter for each one sending'},
+   {id:'inspector',l:'Site inspector: name and qualifications',t:'text',h:'Name, a semicolon, then qualifications, for example: Superintendent; 10 years of erosion control work. Blank = lines to fill in'},
    {id:'swppp_loc',l:'Where the SWPPP is kept on the site',t:'text',h:'Blank = Job office at the construction exit'},
    {id:'common_plan',l:'Part of a larger common plan of development of 5 acres or more',t:'sel',o:['No','Yes'],h:'Yes makes the site a large site under the permit, which files an NOI'},
    {id:'permit_copy',l:'Permit in the binder',t:'sel',o:['A link to the permit on the TCEQ site','The full permit text'],h:'The permit allows either (TXR150000 III.F.1(j))'},
@@ -419,6 +429,23 @@ const OTHER_PRODUCTS={
    {id:'toilets',l:'Portable toilets on the site',t:'sel',o:['Yes','No']},
    {id:'demo_pcb',l:'Demolishing a building built before 1980, over 10,000 sq ft',t:'sel',o:['No','Yes'],h:'The permit has a PCB rule for this (TXR150000 III.F.4)'},
    {id:'edwards',l:'Over the Edwards Aquifer recharge or contributing zone',t:'sel',o:['No','Yes'],h:'Yes adds the Edwards Aquifer part (TXR150000 II.C.5)'},
+   {t:'sec',l:'Site facts for the written plan',h:'The drawings cannot know these. Each one you answer is a line your operators do not have to fill in later. Write NONE where none applies.'},
+   {id:'offsite',l:'Off-site support areas (borrow or waste areas, a staging yard off the tract)',t:'text',h:'Or NONE'},
+   {id:'near_waters',l:'Other creeks, ponds or wetlands within 1 mile downstream, and whether they are impaired',t:'text',h:'Or NONE'},
+   {id:'buffers',l:'Natural buffers kept between the work and any creek, pond or wetland',t:'text',h:'Or NONE NEAR'},
+   {id:'wq_data',l:'Water sampling or soil test data for the site',t:'text',h:'Or NONE'},
+   {id:'bldg_mats',l:'Paint, stucco, form oil or curing compound used on the site',t:'sel',o:['Not known yet','Yes','No']},
+   {id:'materials',l:'Construction and waste materials expected on the site',t:'text',h:'For example: gravel, concrete, rebar, lumber, pipe, packaging'},
+   {id:'wash_area',l:'Where vehicles and equipment are washed',t:'text',h:'Or NONE for no washing on the site'},
+   {id:'toilet_loc',l:'Where the portable toilets stand',t:'text',show:v=>(v.toilets||'Yes')==='Yes',h:'Away from creeks, ditches and inlets'},
+   {id:'spill_site',l:'On-site spill contact: name and phone',t:'text'},
+   {id:'spill_co',l:'Company spill contact: name and phone',t:'text'},
+   {id:'spill_kit',l:'Where the spill kit is kept',t:'text'},
+   {id:'nsw',l:'Allowed non-stormwater discharges expected (hydrant flushing, dust control water and the like)',t:'text',h:'Or NONE'},
+   {id:'dewater_ctl',l:'Dewatering control and where it is',t:'text',show:v=>v.dewater==='Yes',h:'For example: filter bag on a stone pad at the basin'},
+   {id:'perm_ctl',l:'Permanent stormwater controls on the project drawings (ponds, swales, inlets)',t:'text',h:'Or NONE'},
+   {id:'other_plans',l:'Other erosion, grading or stormwater plans or permits for the site',t:'text',h:'Or NONE'},
+   {id:'delegates',l:'People or positions who will sign reports for the operator',t:'text',h:'Goes on TCEQ form 20403. Or NONE'},
    {t:'sec',l:'Where the site is',h:'Optional. Puts a USGS vicinity map on the title sheet and the FEMA flood zone in the notes. Decimal degrees, as a phone or online map shows them.'},
    {id:'site_lat',l:'Latitude',t:'num',min:'',h:'For example 29.7604'},
    {id:'site_lon',l:'Longitude',t:'num',min:'',h:'Negative in the United States, for example -95.3698'}],
@@ -795,7 +822,7 @@ const OTHER_PRODUCTS={
    {id:'ucs_mass',l:'Mass mixing target strength at 28 days (psi)',t:'num',h:'10 to 500. Blank = 60'},
    {t:'sec',l:'Testing',h:'Blank takes the CNC default. The geotechnical engineer confirms the testing.'},
    {id:'qc_wet',l:'Deep mixing: one wet sample set per this many columns',t:'num',h:'5 to 500. Blank = 50'},
-   {id:'qc_core',l:'Deep mixing: columns cored (% of the columns)',t:'num',h:'0 to 10. Blank = 1'},
+   {id:'qc_core',l:'Deep mixing: columns cored (% of the columns)',t:'num',h:'0 to 10. Blank = 3, plus one core per 860 sq ft of treated area if more (FHWA guide spec)'},
    {id:'qc_cell',l:'Mass mixing: one wet sample set per this many cells',t:'num',h:'1 to 50. Blank = 4'},
    {t:'sec',l:'Coordinates',h:'Optional. With these the coordinate tables also give state plane northing and easting. The surveyor confirms them.'},
    {id:'grid_n0',l:'Northing of the site\'s southwest corner (ft)',t:'num',min:'',h:'Blank = plant coordinates only'},
@@ -1001,7 +1028,7 @@ const OTHER_PRODUCTS={
    {id:'cov_walk',l:'Cover under a walk or platform (ft)',t:'num',h:'0.5 to 10. Blank = 2'},
    {t:'sec',l:'Clear space and separations',h:'Blank takes the CNC default. The engineer of record and the utility owners confirm them.'},
    {id:'xclr',l:'Clear space where two lines cross (in.)',t:'num',h:'2 to 36, outside to outside. Blank = 12'},
-   {id:'clr_pairs',l:'Crossing clear space for some pairs',t:'text',h:'SYS:SYS:IN separated by ;, 0 to 60 in. Blank = water over a sewer or oily water line 18 in. (PW:SS:18; FW:SS:18; PW:OW:18; FW:OW:18)'},
+   {id:'clr_pairs',l:'Crossing clear space for some pairs',t:'text',h:'SYS:SYS:IN separated by ;, 0 to 60 in. Blank = water over a sewer or oily water line 24 in. (PW:SS:24; FW:SS:24; PW:OW:24; FW:OW:24), from the Texas rule for potable water over a sewer'},
    {id:'par_min',l:'Space between lines that run close (ft)',t:'num',h:'0.5 to 20, in plan, outside to outside. Blank = 3'},
    {id:'par_pairs',l:'Plan space for some pairs',t:'text',h:'SYS:SYS:FT separated by ;, 0 to 50 ft. Blank = water and sewer or oily water 9 ft (PW:SS:9; FW:SS:9; PW:OW:9; FW:OW:9)'},
    {id:'ang_min',l:'Flag crossings flatter than (degrees)',t:'num',h:'10 to 90. Blank = 45'},
@@ -1224,6 +1251,52 @@ function liftErrors(){
  return E;
 }
 
+/* ---- Order page checks for the lift station (task 39). Same levels as the tower's (see towerFlags in
+   cnc-order-site.html). The rules are the kit's own review, cnc:lift-review in lift-params.lsp, with the values
+   the loader derives when the form leaves them blank (cnc:lift-derive: disch_dia, fm_dia, run_ht).
+   test_order_failsafe_lift.js runs both on a grid and fails if they disagree. Change the LISP first. ---- */
+function liftReview(v){
+ /* v = {n: 2 or 3 pumps, ww: wet well diameter ft, q: one pump gpm, hp, peak: peak inflow gpm}; null = blank */
+ const fps=(g,d)=>(g/448.831)/(Math.PI*(d/24)*(d/24)),ceil=x=>Math.abs(x-Math.trunc(x))<1e-9?Math.trunc(x):Math.trunc(x)+1;
+ const R={},vmin=v.n===2?3:2,q=v.q,pk=v.peak;
+ let fm=(q==null||q<=300)?4:q<=700?6:q<=1250?8:10;
+ if(q!=null)for(const d of [4,6,8,10,12,14,16])if(fps(q,d)>=vmin)fm=Math.max(fm,d);
+ R.fm_dia=fm;
+ if(q!=null){
+  const hp=v.hp??1,cyc=hp<50?6:hp<=100?10:15,minv=cyc*q/(4*7.48),area=Math.PI*v.ww*v.ww/4,run=ceil(10*minv/area)/10;
+  const v1=fps(q,fm),vf=fps((v.n-1)*q,fm);
+  if(v1<vmin-0.005)R.slow=v1;
+  if(vf>6)R.surge=vf;
+  if(isFinite(area)&&run*area<minv-0.05)R.short={have:run*area,need:minv};
+  if(pk!=null&&(v.n-1)*q<pk)R.firm=(v.n-1)*q;
+ }
+ if(pk!=null&&v.n===2&&pk*1440>300000)R.big=true;
+ if(pk!=null&&pk<120)R.grinder=true;
+ return R;
+}
+function liftFlags(){
+ if(S.prod!=='lift')return[];
+ const F=[],add=(lvl,k,id,msg)=>F.push({lvl,k,id,msg});
+ const num=id=>{const f=fieldById(id);const s=f&&(!f.show||f.show(S.v))?val(f):'';const x=s===''?null:Number(s);return x!=null&&isFinite(x)?x:null};
+ const pf=fieldById('pumps'),pv=pf?val(pf):'',n=pv===pf.o[1]?3:2;
+ const inR=(x,a,b)=>x==null||(x>=a&&x<=b);
+ const v={n,ww:num('ww'),q:num('pump_gpm'),hp:num('pump_hp'),peak:num('peak_gpm')};
+ const gpm=x=>Math.round(x).toLocaleString('en-US');
+ if(pv&&v.ww!=null&&inR(v.ww,5,14)&&inR(v.q,20,3000)&&inR(v.hp,0.5,300)&&inR(v.peak,1,6000)){
+  const R=liftReview(v);
+  if(R.firm!=null)add('stop','lift-firm','peak_gpm',`With one pump out, ${n===3?'the other two deliver':'the other delivers'} ${gpm(R.firm)} gpm, less than the ${gpm(v.peak)} gpm peak inflow. The station has to carry the peak with one pump out (30 TAC 217.61(c)). Enter larger pumps${n===2?' or a triplex station':''}, or check the peak flow.`);
+  if(R.big)add('confirm','lift-big','pumps',`A peak inflow of ${gpm(v.peak)} gpm is over 300,000 gallons a day. For that, a station needs three pumps, or two with variable capacity (30 TAC 217.61(e)). Choose a triplex station, or confirm the two pumps have variable speed.`);
+  if(R.grinder)add('confirm','lift-grinder','peak_gpm',`A peak inflow under 120 gpm calls for grinder pumps (30 TAC 217.61(j)). The set draws submersible pumps on base elbows. CONFIRM the pump type with your engineer of record.`);
+  if(R.slow!=null)add('confirm','lift-slow','pump_gpm',`One pump at ${gpm(v.q)} gpm moves only ${R.slow.toFixed(1)} ft/s through a ${R.fm_dia} in. force main, the smallest we draw. That is under the ${n===2?3:2} ft/s that keeps solids moving (30 TAC 217.67(a)). CONFIRM the pump flow with your engineer of record.`);
+  if(R.surge!=null)add('confirm','lift-surge','pump_gpm',`With ${n-1} pump${n>2?'s':''} running, the ${R.fm_dia} in. force main runs at ${R.surge.toFixed(1)} ft/s, over 6 ft/s. That needs a surge analysis certified by your engineer of record (30 TAC 217.67(a)(4)).`);
+  if(R.short)add('confirm','lift-short','ww',`The wet well holds ${R.short.have.toFixed(1)} cu ft between pump off and lead pump on, less than the ${R.short.need.toFixed(1)} cu ft the pump cycle needs (30 TAC 217.60(b)(8)). A larger wet well fixes it.`);
+ }
+ const sv=(S.files&&S.files.survey)||[];
+ if(sv.length&&!sv.some(x=>/\.(csv|txt|xml|landxml|pnt)$/i.test(x)))
+  add('confirm','survey-points','survey',`The survey you added has no points file (CSV or LandXML), only ${sv.length>1?'drawings':'a drawing'}. The grading plan (C-2)${(num('fm')||0)>0?' and the force main profile (C-3)':''} show the layout only, without existing ground.`);
+ return F;
+}
+
 function liftCSV(){
  const sg=S.signed,src=k=>{
   if(k==='#no')return sg?sg.no:'';if(k==='#co')return sg?oneLine(sg.co):'';if(k==='#when')return sg?sg.when:'';
@@ -1244,6 +1317,9 @@ function liftCSV(){
   const v=from?src(from):'';
   L.push(v!==''?`${k},${v}`:`# ${k}  (default: ${def})`);
  }
+ /* the checks the client accepted (flagsAccepted lives in the tower page; absent when this file runs alone) */
+ const acc=typeof flagsAccepted==='function'?flagsAccepted():[],nts=typeof flagsNotes==='function'?flagsNotes():[];
+ if(acc.length||nts.length){L.push('','# --- Order page checks ---');for(const x of acc)L.push('# '+oneLine(x));for(const x of nts)L.push('# Note: '+oneLine(x))}
  return L.join('\n')+'\n';
 }
 const productCSV=()=>({tower:towerCSV,lift:liftCSV,meter:meterCSV,sub:subCSV,comp:compCSV,lng:lngCSV,swppp:swpppCSV,retail:retailCSV,drain:drainCSV,roads:roadsCSV,dewater:dewaterCSV,oily:oilyCSV,duct:ductCSV,levee:leveeCSV,soilmix:soilmixCSV,fwall:fwallCSV,tankf:tankfCSV,bldgf:bldgfCSV,fence:fenceCSV,ug:ugCSV,clear:clearCSV,earth:earthCSV,model:modelCSV}[S.prod]||towerCSV)();
@@ -1289,10 +1365,11 @@ const METER_SPEC=[
  ["bearing", "C", "bearing", "num", [500, 10000], "1500", false],
  ["bolt_dia", "C", null, "num", [0.5, 2], "0.75", false],
  ["bolt_emb", "C", null, "num", [6, 36], "9", false],
- ["sup_n", "D", "sup", "int", [0, 40], "0", false],
+ ["sup_n", "D", "sup", "int", [0, 40], "derived", false],
  ["sup_type", "D", "sup_type", "code", ["PIER", "STAND"], "PIER", false],
  ["sup_dia", "D", null, "num", [2, 36], "derived", false],
- ["sup_sp", "D", null, "num", [5, 45], "derived", false],
+ ["sup_sp", "D", null, "num", [5, 60], "derived", false],
+ ["sup_spb", "D", null, "num", [5, 60], "derived", false],
  ["sup_ht", "D", null, "num", [0.5, 6], "2", false],
  ["sup_pier", "D", null, "num", [12, 48], "derived", false],
  ["sup_depth", "D", null, "num", [2, 12], "4", false],
@@ -1323,6 +1400,29 @@ const METER_GROUPS={"A": "Project and title block", "B": "Meter runs and piping"
 /* END-GENERATED-SPEC METER */
 
 /* A select field's options, in the order of the spec's allowed codes. */
+/* Pipe supports on the meter (CHANGES-58): the count the client gives, or, when blank, the count meter_params.py works
+   out: as many each side of the skid as keep every span along the pipe within the steel book's riser-run span, the
+   riser leg (sup_ht 2 ft + half the pipe) counted. Same defaults as the kit (fence 5 ft in, gate 20 ft, building
+   8 x 10 ft, pad sized to fit when blank). Twin of sup_side() and pad_min(), tested in test_order_meter_supports.js. */
+const MTR_SIZES=[2,3,4,6,8,10,12,16,20,24,30,36],MTR_RUN_D={ULTRASONIC:20,ORIFICE:30,TURBINE:15,CORIOLIS:10};
+const MTR_SPAN=[[2,19,14],[3,25,18],[4,27,20],[6,33,25],[8,36,27],[10,38,29],[12,40,30],[14,42,31],[16,44,33],[18,45,34],[20,47,36],[24,49,37]];
+const mtrCeil=x=>Math.abs(x-Math.round(x))<=1e-9?Math.round(x):Math.ceil(x);
+const mtrSpan=(d,bend)=>{let o=MTR_SPAN[0][bend?2:1];for(const r of MTR_SPAN)if(d>=r[0])o=r[bend?2:1];return o};
+function meterSupsCalc(runs,mtr,dia,padW,bldg){
+ const runLen=mtrCeil(MTR_RUN_D[mtr]*dia/12)+2,skidL=runLen+6,a=d=>Math.PI*d*d/4;
+ const hdr=runs===1?dia:(MTR_SIZES.find(z=>a(z)>=runs*a(dia)-1e-9)??36);
+ const spb=Math.min(mtrSpan(hdr,true),mtrSpan(hdr,false)),fo=5;
+ if(padW==null){const w=Math.max(skidL+2*10,20+4,bldg==='Y'?8+10:0)+2*fo;padW=5*mtrCeil(w/5)}
+ const run=(padW-skidL)/2-fo-3,room=Math.max(1,spb-(2+hdr/24));
+ return 2*Math.max(0,mtrCeil(run/room-1e-9)-1);
+}
+function meterSups(v){
+ const s=String(v.sup??'').trim();if(s!=='')return isFinite(+s)?+s:0;
+ const runs=+(v.runs||0),dia=String(v.run_dia??'').trim()===''?8:+v.run_dia,pw=String(v.pad_w??'').trim()===''?null:+v.pad_w;
+ const mo=['Ultrasonic (AGA 9)','Orifice meter tube (AGA 3)','Turbine (AGA 7)','Coriolis (AGA 11)'],mtr=['ULTRASONIC','ORIFICE','TURBINE','CORIOLIS'][Math.max(0,mo.indexOf(v.meter))];
+ if(!(runs>=1&&runs<=4)||!(dia>=2&&dia<=24)||(pw!=null&&!(pw>=20&&pw<=400)))return 0;
+ return meterSupsCalc(runs,mtr,dia,pw,v.bldg==='Yes'?'Y':'N');
+}
 const METER_SEL={runs:['1','2','3','4'],meter:['ULTRASONIC','ORIFICE','TURBINE','CORIOLIS'],class_loc:['1','2','3','4'],skid:['Y','N'],
  fdn:['MAT','PIER'],sup_type:['PIER','STAND'],yard_fence:['CL6','CL8'],gate_side:['S','N'],bldg:['N','Y']};
 
@@ -1809,6 +1909,7 @@ const SWPPP_SPEC=[
  ["rcv_water", "C", "rcv_water", "text", null, "blank", true],
  ["rcv_seg", "C", "rcv_seg", "text", null, "blank", false],
  ["impaired", "C", "impaired", "code", ["UNK", "Y", "N"], "UNK", false],
+ ["impaired_list", "C", "impaired_list", "text", null, "blank", false],
  ["soil", "C", "soil", "text", null, "blank", false],
  ["north_rot", "C", null, "num", [-180, 180], "0", false],
  ["survey", "C", null, "text", null, "blank", false],
@@ -1823,6 +1924,7 @@ const SWPPP_SPEC=[
  ["stage_l", "D", "stage_l", "num", [20, 1000], "60", false],
  ["washout", "D", "washout", "yn", null, "Y", false],
  ["fuel", "D", "fuel", "yn", null, "N", false],
+ ["site_chems", "D", "site_chems", "text", null, "blank", false],
  ["stock", "D", "stock", "yn", null, "Y", false],
  ["inlets", "D", "inlets", "int", [0, 10], "0", false],
  ["perim", "E", "perim", "code", ["SF", "LOG"], "SF", false],
@@ -1834,6 +1936,7 @@ const SWPPP_SPEC=[
  ["basin_ss", "E", null, "num", [2, 5], "3", false],
  ["basin_lw", "E", null, "num", [1, 5], "2", false],
  ["phases", "F", "phases", "text", null, "CLEARING AND PERIMETER CONTROLS; MASS GRADING; UTILITIES AND PAVING; FINAL STABILIZATION", false],
+ ["phase_dates", "F", "phase_dates", "text", null, "blank", false],
  ["insp", "F", "insp", "code", ["STORM", "WEEKLY"], "STORM", false],
  ["stab", "F", "stab", "code", ["SEED", "SOD", "HYDRO"], "SEED", false],
  ["role", "G", "role", "code", ["OWNER", "CONTRACTOR", "BOTH"], "OWNER", false],
@@ -1842,6 +1945,7 @@ const SWPPP_SPEC=[
  ["contractor_contact", "G", "contractor_contact", "text", null, "blank", false],
  ["contractor_auth", "G", "contractor_auth", "text", null, "blank", false],
  ["ms4_addr", "G", "ms4_addr", "text", null, "blank", false],
+ ["ms4_from", "G", "ms4_from", "code", ["EACH", "OWNER", "CONTRACTOR"], "EACH", false],
  ["inspector", "G", "inspector", "text", null, "blank", false],
  ["swppp_loc", "G", "swppp_loc", "text", null, "Job office at the construction exit", false],
  ["common_plan", "G", "common_plan", "yn", null, "N", false],
@@ -1850,6 +1954,22 @@ const SWPPP_SPEC=[
  ["toilets", "G", "toilets", "yn", null, "Y", false],
  ["demo_pcb", "G", "demo_pcb", "yn", null, "N", false],
  ["edwards", "G", "edwards", "yn", null, "N", false],
+ ["offsite", "G", "offsite", "text", null, "blank", false],
+ ["near_waters", "G", "near_waters", "text", null, "blank", false],
+ ["buffers", "G", "buffers", "text", null, "blank", false],
+ ["wq_data", "G", "wq_data", "text", null, "blank", false],
+ ["bldg_mats", "G", "bldg_mats", "code", ["UNK", "Y", "N"], "UNK", false],
+ ["materials", "G", "materials", "text", null, "blank", false],
+ ["wash_area", "G", "wash_area", "text", null, "blank", false],
+ ["toilet_loc", "G", "toilet_loc", "text", null, "blank", false],
+ ["spill_site", "G", "spill_site", "text", null, "blank", false],
+ ["spill_co", "G", "spill_co", "text", null, "blank", false],
+ ["spill_kit", "G", "spill_kit", "text", null, "blank", false],
+ ["nsw", "G", "nsw", "text", null, "blank", false],
+ ["dewater_ctl", "G", "dewater_ctl", "text", null, "blank", false],
+ ["perm_ctl", "G", "perm_ctl", "text", null, "blank", false],
+ ["other_plans", "G", "other_plans", "text", null, "blank", false],
+ ["delegates", "G", "delegates", "text", null, "blank", false],
  ["insp_forms", "G", null, "int", [5, 200], "blank", false]];
 const SWPPP_GROUPS={"A": "Project and title block", "B": "Permit, operators and schedule", "C": "Site and drainage", "D": "Construction exit, staging and support areas", "E": "Sediment controls", "F": "Phases and stabilization", "G": "SWPPP binder (task 40)"};
 /* END-GENERATED-SPEC SWPPP */
@@ -1857,7 +1977,7 @@ const SWPPP_GROUPS={"A": "Project and title block", "B": "Permit, operators and 
 /* A select field's options, in the order of the spec's allowed codes. */
 const SWPPP_SEL={permit:['TXR150000'],fall:['S','SW','W','NW','N','NE','E','SE'],impaired:['UNK','Y','N'],road_side:['S','N','E','W'],
  washout:['Y','N'],fuel:['N','Y'],stock:['Y','N'],perim:['SF','LOG'],basin:['AUTO','Y','N'],insp:['STORM','WEEKLY'],stab:['SEED','SOD','HYDRO'],
- role:['OWNER','CONTRACTOR','BOTH'],common_plan:['N','Y'],permit_copy:['LINK','FULL'],dewater:['N','Y'],toilets:['Y','N'],demo_pcb:['N','Y'],edwards:['N','Y']};
+ role:['OWNER','CONTRACTOR','BOTH'],common_plan:['N','Y'],permit_copy:['LINK','FULL'],dewater:['N','Y'],toilets:['Y','N'],demo_pcb:['N','Y'],edwards:['N','Y'],bldg_mats:['UNK','Y','N'],ms4_from:['EACH','OWNER','CONTRACTOR']};
 
 /* The layout the page's fields give, with swppp_params.py's defaults for the keys the page does not ask for
    (limits of disturbance 10 ft in, exit 20 x 50 ft at the middle of the road side or a fifth of the way along when
@@ -1923,9 +2043,64 @@ function swpppErrors(){
  const iso=/^\d{4}-\d{2}-\d{2}$/,st=txt('start'),fi=txt('finish');
  for(const [id,x] of [['start',st],['finish',fi]])if(x&&!iso.test(x))E.push([id,'Write the date as YYYY-MM-DD, for example 2027-03-01.']);
  if(iso.test(st)&&iso.test(fi)&&fi<st)E.push(['finish','Final stabilization is before the start.']);
+ const pd=txt('phase_dates').split(';').map(x=>x.trim()).filter(Boolean);
+ if(pd.length){const np=(ph||'x;x;x;x').split(';').filter(x=>x.trim()).length;
+  if(pd.length!==np)E.push(['phase_dates',`Give one START to END for each of the ${np} phases (you gave ${pd.length}).`]);
+  else for(const r of pd){const m=r.split(/\s+to\s+/i).map(x=>x.trim());
+   if(m.length!==2||!iso.test(m[0])||!iso.test(m[1])){E.push(['phase_dates','Write each phase as YYYY-MM-DD to YYYY-MM-DD, for example 2027-02-01 to 2027-03-15.']);break}
+   if(m[1]<m[0]){E.push(['phase_dates','A phase ends before it starts.']);break}
+   if((iso.test(st)&&m[0]<st)||(iso.test(fi)&&m[1]>fi)){E.push(['phase_dates','The phase dates fall outside the construction start and final stabilization.']);break}}}
  const lat=n('site_lat'),lon=n('site_lon');
  if((lat==null)!==(lon==null))E.push([lat==null?'site_lat':'site_lon','Give both latitude and longitude, or neither.']);
  return E;
+}
+
+/* ---- SWPPP binder: what the client left blank (task 40, CHANGES-57). Each blank answer is a highlighted line in the
+   binder for the operators to fill in. Two Confirm checks list them; the scope lists every gap the binder will still have. */
+const SWPPP_WHO=[['ms4','the MS4 operator (who runs the storm sewer)'],['ms4_addr','the MS4 operator\'s mailing address'],
+ ['owner_contact','the owner\'s contact',v=>v.role!=='CONTRACTOR'],['contractor_contact','the general contractor\'s contact',v=>v.role!=='OWNER'],
+ ['inspector','the site inspector'],['spill_site','the on-site spill contact'],['spill_co','the company spill contact'],
+ ['start','the construction start date'],['finish','the final stabilization date'],['phase_dates','the planned dates of each phase']];
+const SWPPP_SITE=[['offsite','off-site support areas'],['near_waters','other waters within 1 mile downstream'],['buffers','natural buffers'],
+ ['wq_data','sampling or soil test data'],['bldg_mats','whether paint, stucco or form oil is used'],['materials','the materials expected on the site'],
+ ['wash_area','where vehicles are washed'],['toilet_loc','where the portable toilets stand',v=>v.toilets==='Y'],['spill_kit','where the spill kit is kept'],
+ ['nsw','the non-stormwater discharges expected'],['dewater_ctl','the dewatering control',v=>v.dewater==='Y'],
+ ['perm_ctl','the permanent stormwater controls'],['other_plans','other plans and permits for the site'],['delegates','who signs reports for the operator'],
+ ['impaired_list','which edition of the impaired waters list was checked',v=>v.impaired!=='UNK'],
+ ['site_chems','the chemicals kept on the site besides fuel',v=>v.fuel==='Y']];
+function swpppBlanks(){
+ const shown=f=>f&&(!f.show||f.show(S.v)),txt=id=>{const f=fieldById(id);return shown(f)?String(val(f)).trim():''};
+ const code=id=>{const f=fieldById(id);return shown(f)?SWPPP_SEL[id][f.o.indexOf(val(f))]:undefined};
+ const v={role:code('role')||'OWNER',toilets:code('toilets')||'Y',dewater:code('dewater')||'N',impaired:code('impaired')||'UNK',fuel:code('fuel')||'N'};
+ const blank=id=>id==='bldg_mats'?(code('bldg_mats')||'UNK')==='UNK':txt(id)==='';
+ const pick=L=>L.filter(([id,,on])=>(!on||on(v))&&blank(id)).map(([,l])=>l);
+ return {who:pick(SWPPP_WHO),site:pick(SWPPP_SITE),large:v.role,v};
+}
+const swpppList=a=>a.length<3?a.join(' and '):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+function swpppFlags(){
+ if(S.prod!=='swppp'||swpppErrors().length)return[];
+ const F=[],B=swpppBlanks();
+ if(B.who.length)F.push({lvl:'confirm',k:'swppp-who',id:SWPPP_WHO.find(([,l])=>l===B.who[0])[0],
+  msg:`The binder needs ${swpppList(B.who)}. ${B.who.length>1?'These are':'This is'} blank, so the binder will have highlighted lines for your operators to fill in before the plan is in effect. Fill ${B.who.length>1?'them':'it'} in above, or confirm and your operators will.`});
+ if(B.site.length)F.push({lvl:'confirm',k:'swppp-site',id:SWPPP_SITE.find(([,l])=>l===B.site[0])[0],
+  msg:`The written plan asks for ${swpppList(B.site)}. ${B.site.length>1?'These are':'This is'} blank in "Site facts for the written plan", so ${B.site.length>1?'they':'it'} will be left as lines for your operators to fill in. Answer what you know (NONE counts as an answer), or confirm and your operators will.`});
+ return F;
+}
+/* Every gap the binder will still have, for the scope: the client's blank answers, then the lines only the operators can
+   fill in after the order (the same ones swppp_binder.py leaves). */
+function swpppGaps(){
+ if(S.prod!=='swppp')return[];
+ const B=swpppBlanks(),G=[];
+ if(B.who.length)G.push('Left blank on this order: '+swpppList(B.who)+'.');
+ if(B.site.length)G.push('Left blank on this order (site facts): '+swpppList(B.site)+'.');
+ const auth=[['owner_auth','owner'],['contractor_auth','general contractor']].filter(([id])=>{const f=fieldById(id);return !(f&&String(val(f)).trim())}).map(([,w])=>w);
+ if(auth.length)G.push(`TCEQ authorization numbers (TXR15...) for the ${swpppList(auth)}, once TCEQ accepts the NOI (a large site), or "none" on a small site.`);
+ G.push('Signatures, names, titles and dates on the operator signature pages, the site notices and the certifications. The operators and the people TCEQ rules name sign them; CNC signs nothing.');
+ G.push('Each operator\'s initials on the split of who does what, and the dates copies go to the MS4 operator.');
+ G.push('The plotted drawing set, put in appendix A, and the printed permit if the operators keep a paper copy (the binder already has the link to TCEQ\'s copy).');
+ G.push('Everything entered during the job: inspection reports, rainfall, logs, changes to the plan and the removal dates of the temporary controls.');
+ G.push('Items marked CONFIRM for the engineer of record or the operators (city criteria, the impaired waters list, the soils).');
+ return G;
 }
 
 function swpppCSV(){
@@ -1948,6 +2123,9 @@ function swpppCSV(){
   const v=from?src(from):'';
   L.push(v!==''?`${k},${v}`:`# ${k}  (default: ${def})`);
  }
+ /* the checks the client accepted (flagsAccepted lives in the tower page; absent when this file runs alone) */
+ const acc=typeof flagsAccepted==='function'?flagsAccepted():[],nts=typeof flagsNotes==='function'?flagsNotes():[];
+ if(acc.length||nts.length){L.push('','# --- Order page checks ---');for(const x of acc)L.push('# '+oneLine(x));for(const x of nts)L.push('# Note: '+oneLine(x))}
  return L.join('\n')+'\n';
 }
 
@@ -2069,6 +2247,7 @@ const RETAIL_SEL={st_type:['CURB','DITCH'],st_class:['CITY','TXDOT'],side_st:['N
    3 ft deep pond with 4:1 slopes and 1 ft of freeboard, twice as long as wide). Same rules as pond_dims(), pond_box(),
    env(), inner(), bldg_box(), dt_box(), bays(), row_segs(), stalls() and the derived bldg_x there. */
 const RETAIL_DIRS={N:[0,1],NE:[1,1],E:[1,0],SE:[1,-1],S:[0,-1],SW:[-1,-1],W:[-1,0],NW:[-1,1]};
+// 2012 Texas Accessibility Standards Table 208.2 (retail_params.ADA_TABLE)
 const RETAIL_ADA=[[25,1],[50,2],[75,3],[100,4],[150,5],[200,6],[300,7],[400,8],[500,9]];
 const retailCeil=x=>Math.abs(x-Math.round(x))<=1e-9?Math.round(x):Math.ceil(x);
 function retailGeom(v){
@@ -2095,7 +2274,7 @@ function retailGeom(v){
   for(let i=0;i<nb;i++){rows.push([y-sl,y]);rows.push([y-2*sl-a,y-sl-a]);y-=2*sl+a}return rows};
  const segs=i=>{const [a,b]=inner();if(i===0&&dtBox)return [[a,dtBox[0]],[dtBox[2],b]].filter(s=>s[1]-s[0]>0.01);return [[a,b]]};
  const fit=(n,w)=>Math.max(0,Math.floor((n+1e-9)/w));
- const adaReq=t=>{for(const [top,n] of RETAIL_ADA)if(t<=top)return t>0?n:0;return retailCeil(t*0.02)};
+ const adaReq=t=>{for(const [top,n] of RETAIL_ADA)if(t<=top)return t>0?n:0;return t<=1000?retailCeil(t*0.02):20+retailCeil((t-1000)/100)};  // TAS Table 208.2
  const vans=n=>n?retailCeil(n/6):0,adaW=n=>{const nv=vans(n);return nv*VAN+(n-nv)*CAR+retailCeil(n/2)*AA};
  const stalls=()=>{const rows=bays();if(!rows.length)return [0,0,0,null];const sw=v.stall_w,cx=(bb[0]+bb[2])/2,s0=segs(0);
   const key=s=>s[0]<=cx&&cx<=s[1]?0:Math.min(Math.abs(cx-s[0]),Math.abs(cx-s[1]));
@@ -2154,6 +2333,67 @@ function retailErrors(){
  return E;
 }
 
+/* The kit's own review of an order (cnc:retail-review in retail-params.lsp), for the inputs the page asks for. v is
+   retailGeom's input with the codes RETAIL_SEL gives, plus pk_req, dt_stack, drives, side_drive, st_class, i_10. Only
+   called on an order retailErrors() lets through. The keys the page does not ask for take the kit's defaults:
+   30 ft drives with 20 ft returns, 24 ft side aisles, 4.0 spaces per 1,000 sq ft, 20 ft per stacked car, a 24 x 12 ft
+   dumpster enclosure on the rear aisle. Twin tested against the LISP by test_order_failsafe_retail.js. */
+function retailReview(v){
+ v={bldg_rear:45,dt:'Y',dt_side:'E',fall:'S',det:'N',side_st:'NONE',...Object.fromEntries(Object.entries(v).filter(([,x])=>x!=null))};
+ const g=retailGeom(v),G=g.v,R={},e=g.env(),bb=g.bb,s=g.stalls();
+ const DW=30,DR=20,CARL=20,DUMPD=12;
+ R.area=G.bldg_w*G.bldg_l;
+ if(R.area<10000||R.area>15000)R.size=R.area;
+ R.spaces=s[0]+s[1];
+ R.need=G.pk_req!=null?G.pk_req:Math.ceil(4*R.area/1000-1e-9);
+ if(R.spaces<R.need)R.short=true;
+ const dtOn=G.dt==='Y',stackLen=dtOn?G.bldg_l/2+G.bldg_w:0,stack=G.dt_stack??8;
+ if(dtOn&&stackLen<stack*CARL)R.stack=Math.trunc(stackLen/CARL);
+ if(e[3]-DUMPD-bb[3]<G.side_aisle-1e-9)R.dump=true;
+ const city=(G.st_class||'CITY')==='CITY',side=G.side_st||'NONE',nd=G.drives??2;
+ const xw=e[0]+G.side_aisle/2,xe=e[2]-G.side_aisle/2;
+ const drives=nd===2&&side==='NONE'?[['S',xw],['S',xe]]:[['S',side==='W'?xe:xw]];
+ if(side!=='NONE'&&(G.side_drive??'Y')==='Y')drives.push([side,(bb[3]+e[3])/2]);
+ R.corner=[];
+ if(city)for(const [d,x] of drives){
+  const dist=d!=='S'?x-DW/2-DR:side==='E'?G.lot_w-(x+DW/2+DR):side==='W'?x-DW/2-DR:null,need=d==='S'?100:60;
+  if(dist!=null&&dist<need)R.corner.push({side:d,dist,need});
+ }
+ if(city&&nd===2&&side==='NONE'){
+  if(G.lot_w<170)R.twoNarrow=true;
+  const gap=drives[1][1]-drives[0][1]-DW-2*DR;if(gap<40)R.gap=gap;
+ }
+ if(!city)R.txdot=true;
+ if(G.det==='Y'&&G.det_vol==null)R.pond=true;
+ return R;
+}
+function retailFlags(){
+ if(S.prod!=='retail'||retailErrors().length)return[];
+ const F=[],add=(lvl,k,id,msg)=>F.push({lvl,k,id,msg}),shown=f=>f&&(!f.show||f.show(S.v));
+ const n=id=>{const f=fieldById(id);const s=shown(f)?val(f):'';const x=s===''?null:Number(s);return x!=null&&isFinite(x)?x:null};
+ const code=id=>{const f=fieldById(id);return shown(f)?RETAIL_SEL[id][f.o.indexOf(val(f))]:undefined};
+ const v={lot_w:n('lot_w'),lot_l:n('lot_l'),st_type:code('st_type')||'CURB',st_back:n('st_back')??12,side_st:code('side_st')||'NONE',
+  bldg_w:n('bldg_w'),bldg_l:n('bldg_l'),bldg_rear:n('bldg_rear')??45,dt:code('dt')||'Y',dt_side:code('dt_side')||'E',
+  fall:code('fall')||'S',det:code('det')||'N',det_vol:n('det_vol'),pk_req:n('pk_req'),dt_stack:n('dt_stack'),drives:n('drives'),
+  side_drive:code('side_drive'),st_class:code('st_class')||'CITY'};
+ if(v.lot_w!=null&&v.lot_l!=null&&v.bldg_w!=null&&v.bldg_l!=null){
+  const R=retailReview(v),f=x=>Math.round(x).toLocaleString('en-US');
+  if(R.short)add('stop','retail-parking',v.pk_req!=null?'pk_req':'bldg_w',`The layout fits ${R.spaces} parking spaces, but the city requires ${R.need}${v.pk_req!=null?'':` (4.0 per 1,000 sq ft of a ${f(R.area)} sq ft store, City of Houston Code Sec. 26-492)`}. A smaller building, a larger lot, or a lower count the city has agreed to (a variance or shared parking) fixes it.`);
+  if(R.size!=null)add('confirm','retail-size','bldg_w',`The building is ${f(R.size)} sq ft. The layout is made for a 10,000 to 15,000 sq ft store; we check the parking and drive-through by hand for this one.`);
+  if(R.stack!=null)add('confirm','retail-stack','dt_stack',`The drive-through lane stacks about ${R.stack} cars behind the window, fewer than the ${v.dt_stack??8} the city wants. CONFIRM the stacking with the city, or move the lane.`);
+  if(R.dump)add('confirm','retail-dump','bldg_rear',`With ${v.bldg_rear??45} ft behind the building, the dumpster enclosure narrows the rear drive aisle below 24 ft. 41 ft or more keeps it clear; otherwise we place the enclosure elsewhere on C-1.`);
+  for(const c of R.corner)add('confirm','retail-corner-'+c.side,c.side==='S'?'drives':'side_drive',`A drive ${c.side==='S'?'on the front street':'on the side street'} ends ${f(c.dist)} ft from the other street's lot line; City of Houston IDM Table 15.08.03 asks ${c.need} ft (100 ft on a major thoroughfare or a bus route). CONFIRM with the city.`);
+  if(R.twoNarrow)add('confirm','retail-two-drives','drives',`Two drives on ${f(v.lot_w)} ft of frontage: City of Houston IDM Table 15.08.03 allows one drive up to 170 ft. CONFIRM with the city, or choose one drive.`);
+  if(R.gap!=null)add('confirm','retail-drive-gap','drives',`The two drives' returns are ${f(R.gap)} ft apart; City of Houston IDM Table 15.08.03 asks 40 ft. CONFIRM with the city, or choose one drive.`);
+  if(R.txdot)add('note','retail-txdot','st_class','The front street is TxDOT\'s: the drives need a TxDOT access permit, and TxDOT\'s standards and access management manual govern them. CONFIRM: TXDOT.');
+  if(R.pond)add('note','retail-pond','det_vol','No detention volume given: the pond holds 1 in. of runoff from the whole lot until the drainage report sets it. CONFIRM: EOR.');
+ }
+ const sv=(S.files&&S.files.survey)||[];
+ if(sv.length&&!sv.some(x=>/\.(csv|txt|xml|landxml|pnt)$/i.test(x)))
+  add('confirm','survey-points','survey',`The survey you added has no points file (CSV or LandXML), only ${sv.length>1?'drawings':'a drawing'}. The grading (C-3), drainage (C-4) and profiles (C-5) use the fall and slope you gave, not the ground shots.`);
+ return F;
+}
+
 function retailCSV(){
  const sg=S.signed,src=k=>{
   if(k==='#no')return sg?sg.no:'';if(k==='#co')return sg?oneLine(sg.co):'';if(k==='#when')return sg?sg.when:'';
@@ -2174,6 +2414,9 @@ function retailCSV(){
   const v=from?src(from):'';
   L.push(v!==''?`${k},${v}`:`# ${k}  (default: ${def})`);
  }
+ /* the checks the client accepted (flagsAccepted lives in the tower page; absent when this file runs alone) */
+ const acc=typeof flagsAccepted==='function'?flagsAccepted():[],nts=typeof flagsNotes==='function'?flagsNotes():[];
+ if(acc.length||nts.length){L.push('','# --- Order page checks ---');for(const x of acc)L.push('# '+oneLine(x));for(const x of nts)L.push('# Note: '+oneLine(x))}
  return L.join('\n')+'\n';
 }
 
@@ -3248,7 +3491,7 @@ const SOILMIX_SPEC=[
  ["ucs_dsm", "D", "ucs_dsm", "num", [20, 1500], "150", false],
  ["ucs_mass", "D", "ucs_mass", "num", [10, 500], "60", false],
  ["qc_wet", "E", "qc_wet", "num", [5, 500], "50", false],
- ["qc_core", "E", "qc_core", "num", [0, 10], "1", false],
+ ["qc_core", "E", "qc_core", "num", [0, 10], "3", false],
  ["qc_cell", "E", "qc_cell", "num", [1, 50], "4", false],
  ["grid_n0", "F", "grid_n0", "num", [-100000000.0, 100000000.0], "blank", false],
  ["grid_e0", "F", "grid_e0", "num", [-100000000.0, 100000000.0], "blank", false],
@@ -4142,7 +4385,7 @@ const UG_SPEC=[
  ["cov_slab", "E", "cov_slab", "num", [0.5, 10], "2", false],
  ["cov_walk", "E", "cov_walk", "num", [0.5, 10], "2", false],
  ["xclr", "F", "xclr", "num", [2, 36], "12", false],
- ["clr_pairs", "F", "clr_pairs", "text", null, "PW:SS:18; FW:SS:18; PW:OW:18; FW:OW:18", false],
+ ["clr_pairs", "F", "clr_pairs", "text", null, "PW:SS:24; FW:SS:24; PW:OW:24; FW:OW:24", false],
  ["par_min", "F", "par_min", "num", [0.5, 20], "3", false],
  ["par_pairs", "F", "par_pairs", "text", null, "PW:SS:9; FW:SS:9; PW:OW:9; FW:OW:9", false],
  ["ang_min", "F", "ang_min", "num", [10, 90], "45", false]];
@@ -4668,20 +4911,22 @@ const productErrors=()=>[...towerErrors(),...liftErrors(),...meterErrors(),...su
 const ON_SITE=['tower','sub','swppp','retail','clear','earth'];
 
 const PER=180,STEPS=['Set','Inputs','Uploads','Scope','Sign'];
-let S={step:0,prod:null,v:{},files:{},signed:null};
+let S={step:0,prod:null,v:{},files:{},signed:null,ack:{}};
 try{const s=JSON.parse(localStorage.getItem('cnc-order')||'null');if(s&&s.step<4&&Object.hasOwn(P,s.prod))S={...S,...s,files:{},signed:null}}catch(e){}
-const save=()=>{try{localStorage.setItem('cnc-order',JSON.stringify({step:S.step,prod:S.prod,v:S.v}))}catch(e){}};
+const save=()=>{try{localStorage.setItem('cnc-order',JSON.stringify({step:S.step,prod:S.prod,v:S.v,ack:S.ack}))}catch(e){}};
 const allFields=()=>S.prod?[...COMMON,...P[S.prod].f]:[];
 const fields=()=>allFields().filter(f=>f.id&&(!f.show||f.show(S.v)));
 /* value as the client sees it: an untouched optional select shows its first option */
 const val=f=>{const x=S.v[f.id];if(x!=null&&String(x).trim()!=='')return String(x).trim();return f.t==='sel'&&!f.req?f.o[0]:''};
 const fieldById=id=>allFields().find(f=>f.id===id);
 const sheets=()=>S.prod?P[S.prod].sheets(S.v):[];
-const price=()=>{if(!S.prod)return 0;const n=sheets().filter(s=>s[2]).length;let p=P[S.prod].base+n*PER;if(/Rush/.test(S.v.tat||''))p*=1.35;return Math.round(p/50)*50};
+const adds=()=>(S.prod&&P[S.prod].adds)||[];
+const flatBase=f=>f.base+(f.each?Math.max(0,Math.floor(+S.v[f.field]||0)-f.over)*f.each:0);
+const price=()=>{if(!S.prod)return 0;const f=FLAT[S.prod],n=sheets().filter(s=>s[2]).length;let p=(f?flatBase(f):P[S.prod].base+n*PER)+adds().reduce((t,a)=>t+a[1],0);const rush=/Rush/.test(S.v.tat||'');if(rush)p*=1.35;return f&&!rush?p:Math.round(p/50)*50};
 const money=n=>'$'+n.toLocaleString('en-US');
 const missing=()=>fields().filter(f=>f.req&&!String(S.v[f.id]??'').trim());
 const upMissing=()=>S.prod?P[S.prod].up.filter(u=>u[2]&&!(S.files[u[0]]||[]).length):[];
-const can=i=>i===0||(i>=1&&S.prod)&&(i<2||(!missing().length&&!productErrors().length))&&(i<3||!upMissing().length);
+const can=i=>i===0||(i>=1&&S.prod)&&(i<2||(!missing().length&&!productErrors().length))&&(i<2||!flagsPending().length)&&(i<3||!upMissing().length);
 
 /* Same ranges and cross-checks as tower_params.py, so an exported file always loads. */
 function towerErrors(){
@@ -4712,6 +4957,144 @@ function towerErrors(){
  return E;
 }
 
+/* ---- Fail-safes (task 39). Orders the kit can draw but that are probably wrong. Three levels:
+   stop: explained, never changed for the client; "Proceed as entered" lets them force it.
+   confirm: "I understand, proceed".   note: information only.
+   Inputs the kit cannot draw at all stay in the input checks above, which always block.
+   Every stop or confirm the client accepts prints on the scope, in the order text and in the CSV (as comments).
+   The fit rules are a twin of tower-params.lsp (derived sizes) and tower-compound.lsp (tc:equip-all,
+   tc:equip-row, tc:hframe-calc, tc:place, tc:aisle, tc:tkeep). test_order_failsafe.js runs both on a grid
+   of towers and compounds and fails if they ever disagree. Change the LISP first, then this. ---- */
+const TF_EQ={PAD:[10,8],SHELTER:[12,20],PLATFORM:[10,12]},TF_EQ_NAME={PAD:'cabinet pads',SHELTER:'shelters',PLATFORM:'steel platforms'},
+ TF_TYPE_NAME={MONOPOLE:'monopole',SELFSUPPORT:'self-support tower',GUYED:'guyed tower',STEALTH:'stealth monopine'};
+const tfRnd=x=>Math.floor(x+0.5),tfCeil=x=>Math.abs(x-Math.trunc(x))<1e-9?Math.trunc(x):Math.trunc(x)+1;
+/* fdn_size as the loader derives it (PARAMS.md rule 6) */
+function tfFdn(typ,h){
+ if(typ==='MONOPOLE'||typ==='STEALTH')return Math.max(8,tfCeil(2.5+2*Math.max(1.5,Math.min(3.5,h/60))));
+ if(typ==='GUYED')return 6;
+ return tfCeil(4+2*Math.max(12,tfRnd(h/10))/Math.sqrt(3));
+}
+const tfOver=(a,b)=>!(a[2]<=b[0]||b[2]<=a[0]||a[3]<=b[1]||b[3]<=a[1]);
+const tfGrow=(b,d)=>[b[0]-d,b[1]-d,b[2]+d,b[3]+d];
+/* tc:place: 1 ft grid, CLR from the fence, clear of KEEP; nearest TG, or the first from the south-west */
+function tfPlace(w,l,cw,cl,clr,keep,tg){
+ let best=null,bd=0;
+ for(let y=clr;y+l<=cl-clr;y++)for(let x=clr;x+w<=cw-clr;x++){
+  const b=[x,y,x+w,y+l];if(keep.some(k=>tfOver(b,k)))continue;
+  if(!tg)return b;
+  const d=((x+w/2)-tg[0])**2+((y+l/2)-tg[1])**2;if(!best||d<bd){best=b;bd=d}}
+ return best;
+}
+/* tc:equip-row: one row first, then one by one; returns the boxes that fit and how many did not */
+function tfRow(n,ew,el,cw,cl,keep,tg,gap){
+ const row=tfPlace(n*ew+(n-1)*gap,el,cw,cl,4,keep,tg);
+ if(row)return{boxes:Array.from({length:n},(_,i)=>[row[0]+i*(ew+gap),row[1],row[0]+i*(ew+gap)+ew,row[1]+el]),out:0};
+ const boxes=[];let out=0;keep=[...keep];
+ for(let i=0;i<n;i++){const b=tfPlace(ew,el,cw,cl,4,keep,tg);if(!b){out++;continue}boxes.push(b);keep.unshift(tfGrow(b,gap))}
+ return{boxes,out};
+}
+/* Everything C-2 decides about room: t = {typ, h, n, eq}; the gate is on the south side, centered, 12 ft. */
+function tfFit(t,cw,cl){
+ const fdn=tfFdn(t.typ,t.h),tx=cw/2,ty=tfRnd(2*cl/3),r=fdn/2+3,[ew,el]=TF_EQ[t.eq],sh=t.eq==='SHELTER';
+ const ringOut=tx-r<0||ty-r<0||tx+r>cw||ty+r>cl;
+ const aisle=[cw/2-8,-1,cw/2+8,Math.min(25,cl/2)],rg=2+(sh?1:0),rf=fdn/2+3+rg,tkeep=[tx-rf,ty-rf,tx+rf,ty+rf],tg=[tx,ty];
+ let strict=[aisle,tkeep],gap=sh?5:3,equip='ok',res=null;
+ if(tfPlace(t.n*ew+(t.n-1)*gap,el,cw,cl,4,strict,null)){}
+ else if(gap>3&&tfPlace(t.n*ew+(t.n-1)*3,el,cw,cl,4,strict,null)){gap=3;equip='slabs'}
+ else{
+  res=tfRow(t.n,ew,el,cw,cl,strict,tg,gap);
+  if(res.out){
+   const old=[aisle,tfGrow(tkeep,0.5-rg)],r2=tfRow(t.n,ew,el,cw,cl,old,tg,3);
+   if(!r2.out){strict=old;gap=3;equip='close';res=null}else equip='out';
+  }
+ }
+ if(!res)res=tfRow(t.n,ew,el,cw,cl,strict,tg,gap);
+ const hk=[...res.boxes.map(b=>tfGrow(b,3)),aisle,tkeep];
+ const hframe=!!tfPlace(8,2,cw,cl,3,hk,[cw/2+12,0]);
+ return{fdn,tx,ty,ringOut,equip,out:res.out,boxes:res.boxes,hframe,clean:!ringOut&&equip==='ok'&&hframe};
+}
+const TF_MEMO=new Map();
+function tfMemo(t,cw,cl){const k=[t.typ,t.h,t.n,t.eq,cw,cl].join();if(!TF_MEMO.has(k)){if(TF_MEMO.size>400)TF_MEMO.clear();TF_MEMO.set(k,tfFit(t,cw,cl))}return TF_MEMO.get(k)}
+/* smallest square compound, 5 ft steps up to 400, where nothing is squeezed */
+function tfSmallest(t){
+ const r=tfFdn(t.typ,t.h)/2+3;
+ for(let s=Math.max(20,Math.ceil(3*r/5)*5);s<=400;s+=5)if(tfMemo(t,s,s).clean)return s;
+ return null;
+}
+const tfFt=x=>(Math.round(x*10)/10).toLocaleString('en-US');
+/* Lease as the loader sizes it from the compound and the lease area (blank = 10 ft outside the fence). */
+function tfLease(cw,cl,la){const lw=la?Math.max(cw+20,Math.sqrt(la)):cw+20,ll=Math.max(cl+20,(la||(cw+20)*(cl+20))/lw);return[lw,ll]}
+
+function towerFlags(){
+ if(S.prod!=='tower')return[];
+ const F=[],num=id=>{const f=fieldById(id);const s=f&&(!f.show||f.show(S.v))?val(f):'';const x=s===''?null:Number(s);return x!=null&&isFinite(x)?x:null};
+ const code=id=>{const f=fieldById(id),s=f?val(f):'';return s?CODES[id][f.o.indexOf(s)]:null};
+ const add=(lvl,k,id,msg)=>F.push({lvl,k,id,msg});
+ const typ=code('ttype'),h=num('th'),cmp=code('cmp'),sz={C50:50,C75:75,C100:100}[cmp];
+ const cw=sz??num('compound_w'),cl=sz??num('compound_l'),n=Number(val(fieldById('car'))||1),eq=code('eq')||'PAD',la=num('lease');
+ const okH=h!=null&&h>=30&&h<=500,okC=cw!=null&&cl!=null&&cw>=20&&cl>=20&&cw<=400&&cl<=400;
+ const tname=TF_TYPE_NAME[typ]||'tower',cname=`${tfFt(cw)} × ${tfFt(cl)} ft compound`;
+ /* 1. tower, foundation, ground ring, gate aisle and equipment fit the compound */
+ if(typ&&okH&&okC){
+  const t={typ,h,n,eq},f=tfMemo(t,cw,cl);
+  if(!f.clean){
+   const s=tfSmallest(t),fix=s?` The smallest square compound that fits it is ${s} × ${s} ft${[50,75,100].includes(s)?' (one of the standard sizes)':''}.`:' No square compound up to 400 × 400 ft fits it as drawn; tell us more in the notes.';
+   const what=`a ${h} ft ${tname} with ${n} carrier${n>1?'s':''} on ${TF_EQ_NAME[eq]}`;
+   if(f.ringOut)add('stop','fit-ring','cmp',`The ${cname} is too small for ${what}. Its foundation is about ${f.fdn} ft across, and the tower ground ring runs 3 ft outside that, past the fence.${fix}`);
+   else if(f.equip==='out')add('stop','fit-equip','car',`The ${cname} has no room for all the equipment of ${what}, with the tower and the 25 ft drive aisle from the gate. ${f.out} carrier${f.out>1?'s':''} would be drawn outside the lease for us to place by hand.${fix}`);
+   else if(f.equip==='close')add('confirm','fit-close','cmp',`In the ${cname}, the equipment for ${what} fits only 6 in. from the tower ground ring instead of the usual 2 ft clear. CONFIRM with your engineer of record.${fix}`);
+   else if(f.equip==='slabs')add('confirm','fit-slabs','eq',`In the ${cname}, the shelter slabs fit only 1 ft apart. A larger compound, or one slab under all the shelters, avoids that. CONFIRM with your engineer of record.${fix}`);
+   if(!f.ringOut&&f.equip!=='out'&&!f.hframe)add('confirm','fit-hframe','cmp',`The ${cname} has no room left for the utility H-frame (meters and disconnects). We will ask you or your engineer where it goes.${fix}`);
+  }
+ }
+ /* lease, and where it sits in the parcel */
+ let lw=null,ll=null;
+ if(okC){
+  [lw,ll]=tfLease(cw,cl,la);
+  if(la!=null&&la>=400){
+   const want=(cw+20)*(cl+20),drawn=`${tfFt(lw)} × ${tfFt(ll)} ft (${Math.round(lw*ll).toLocaleString('en-US')} sq ft)`;
+   if(la<cw*cl)add('stop','lease-small','lease',`The lease you entered, ${la.toLocaleString('en-US')} sq ft, is smaller than the ${cname} (${(cw*cl).toLocaleString('en-US')} sq ft). Check the lease. Proceeding as entered, we draw the lease at ${drawn}, 10 ft outside the fence.`);
+   else if(la<want)add('confirm','lease-tight','lease',`The lease you entered, ${la.toLocaleString('en-US')} sq ft, doesn't leave 10 ft outside the fence all round. We draw the lease at ${drawn}.`);
+  }
+ }
+ const pw=num('parcel_w'),pl=num('parcel_l');
+ const inParcel=okC&&pw!=null&&pl!=null;
+ const lx=inParcel?(num('lease_x')??(pw-lw)/2):0,ly=inParcel?(num('lease_y')??(pl-ll)/2):0;
+ /* compound SW corner in the lease's (or parcel's) frame */
+ const ox=okC?lx+(lw-cw)/2:0,oy=okC?ly+(ll-cl)/2:0;
+ /* 2. guy anchors of a guyed tower, 0.8 x height out, three at 120 degrees */
+ if(typ==='GUYED'&&okH&&okC){
+  const gr=tfRnd(0.8*h),tx=cw/2,ty=tfRnd(2*cl/3),A=[90,210,330].map(a=>[ox+tx+gr*Math.cos(a*Math.PI/180),oy+ty+gr*Math.sin(a*Math.PI/180)]);
+  const outside=(x1,y1,x2,y2)=>A.some(([x,y])=>x-3<x1||y-3<y1||x+3>x2||y+3>y2);
+  if(inParcel&&outside(0,0,pw,pl))add('stop','guy-parcel','parcel_w',`The guy anchors of a ${h} ft guyed tower sit about ${gr} ft from the tower (0.8 × its height), and at least one lands outside the ${tfFt(pw)} × ${tfFt(pl)} ft parcel. Proceed as entered only if the anchors have their own easements.`);
+  else if(outside(lx,ly,lx+lw,ly+ll))add('stop','guy-lease','lease',`The guy anchors of a ${h} ft guyed tower sit about ${gr} ft from the tower (0.8 × its height), well outside the ${tfFt(lw)} × ${tfFt(ll)} ft lease. Proceed as entered if the anchors have their own easements or lease areas; otherwise enter a larger lease.`);
+ }
+ /* 4. fall zone: tower closer to a parcel line than its height */
+ if(inParcel&&okH){
+  const X=ox+cw/2,Y=oy+tfRnd(2*cl/3),d=Math.min(X,Y,pw-X,pl-Y);
+  if(d>=0&&d<h)add('confirm','fall-zone','parcel_w',`The tower stands about ${tfFt(d)} ft from the nearest parcel line, less than its ${h} ft height. Many places require a setback or fall zone around a tower. CONFIRM the local rule with your engineer of record.`);
+ }
+ /* 6. options that need a points file */
+ const sv=(S.files&&S.files.survey)||[];
+ if(sv.length&&!sv.some(x=>/\.(csv|txt|xml|landxml|pnt)$/i.test(x)))
+  add('confirm','survey-points','survey',`The survey you added has no points file (CSV or LandXML), only ${sv.length>1?'drawings':'a drawing'}. The road profile (C-3) and grading (C-4) show the layout only, without existing ground${/^Yes/.test(val(fieldById('wall'))||'')?', and the retaining wall cannot be laid out from grades':''}.`);
+ /* 7. tall towers */
+ if(okH&&h>200)add('note','faa','th',`A tower over 200 ft above ground usually needs FAA notice, and may need marking and lighting. CONFIRM with your engineer of record. The set shows what they give us.`);
+ return F;
+}
+const productFlags=()=>S.prod==='tower'?towerFlags():S.prod==='lift'?liftFlags():S.prod==='retail'?retailFlags():S.prod==='swppp'?swpppFlags():[];
+const flagAcked=f=>f.lvl==='note'||(S.ack&&S.ack[f.k]===f.msg);
+const flagsPending=()=>productFlags().filter(f=>!flagAcked(f));
+const FLAG_HEAD={stop:'Check this before you go on',confirm:'Please confirm',note:'Note'},FLAG_OK={stop:'Proceed as entered',confirm:'I understand, proceed'};
+function flagsHTML(){
+ const F=productFlags();if(!F.length)return'<div id="flags"></div>';
+ return `<div id="flags" class="flags" role="region" aria-label="Checks on your inputs">${F.map(f=>`<div class="flag ${f.lvl}" data-flag="${f.k}"><b>${FLAG_HEAD[f.lvl]}</b><p>${esc(f.msg)}</p>${f.lvl==='note'?'':`<label class="ack"><input type="checkbox" data-ack="${f.k}" ${flagAcked(f)?'checked':''}> ${FLAG_OK[f.lvl]}${f.lvl==='stop'?' (this goes on the signed scope)':''}</label>`}</div>`).join('')}</div>`;
+}
+function drawFlags(){const el=$('#flags');if(el)el.outerHTML=flagsHTML()}
+/* What the client accepted, for the scope, the order and the CSV. */
+const flagsAccepted=()=>productFlags().filter(f=>f.lvl!=='note'&&flagAcked(f)).map(f=>(f.lvl==='stop'?'Proceeded as entered: ':'Confirmed: ')+f.msg);
+const flagsNotes=()=>productFlags().filter(f=>f.lvl==='note').map(f=>f.msg);
+
 function towerCSV(){
  const sg=S.signed,src=k=>{
   if(k==='#no')return sg?sg.no:'';if(k==='#co')return sg?oneLine(sg.co):'';if(k==='#when')return sg?sg.when:'';
@@ -4731,6 +5114,8 @@ function towerCSV(){
   const v=from?src(from):'';
   L.push(v!==''?`${k},${v}`:`# ${k}  (default: ${def||'blank'})`);
  }
+ const acc=flagsAccepted(),nts=flagsNotes();
+ if(acc.length||nts.length){L.push('','# --- Order page checks ---');for(const x of acc)L.push('# '+oneLine(x));for(const x of nts)L.push('# Note: '+oneLine(x))}
  return L.join('\n')+'\n';
 }
 const csvName=()=>(S.signed?S.signed.no:'CNC-draft')+'-'+S.prod+'-params.csv';
@@ -4750,10 +5135,14 @@ function exportHTML(){
 
 /* Signed order as an email the client sends. The page itself sends nothing. */
 const MAIL='cbcoplen@msn.com';
+/* Chad (Dec 17): what one price covers, said beside the price on the flat-priced sets and in their scope. */
+const EXTRA_ROUND=250,REVISIONS=`One round of revisions is included. Send your comments as one marked-up set and we'll make the fixes. A change to the job itself, like a new layout, a different lot or building, added sheets, or new survey or design inputs, is a change order, priced before we start. Each extra round of comments is a flat ${money(EXTRA_ROUND)}.`;
+/* The question link opens an email to MAIL; the address shows only in the client's mail program, not as page text. */
+const askHTML=()=>`<a class="ask" id="ask" href="mailto:${MAIL}?subject=${encodeURIComponent('Question before ordering'+(S.prod?': '+P[S.prod].name:''))}">Questions before you order?</a>`;
 function orderText(){
  const g=S.signed,m=scopeModel(),docs=m.docs;
  return [`Order ${g.no}`,`Signed by ${g.name}, ${g.co}, ${g.em} on ${g.when}`,`Fee: ${money(price())}`,...m.eor.map(([a,b])=>`${a}: ${b}`),'',
-  'Files to attach: signed scope PDF'+(docs.length?'; '+docs.join('; '):''),'','--- Order values ---',
+  'Files to attach: signed scope PDF'+(docs.length?'; '+docs.join('; '):''),...(m.accepted.length?['','--- Checks the client accepted ---',...m.accepted]:[]),...(m.gaps.length?['','--- Left for the operators and the engineer to fill in ---',...m.gaps]:[]),'','--- Order values ---',
   ...productCSV().split('\n').filter(l=>l&&!l.startsWith('#'))].join('\n');
 }
 function mailHref(){
@@ -4777,7 +5166,10 @@ function drawIdx(){
  const sh=sheets(),ol=$('#sheets');
  $('#idxSub').textContent=S.prod?`${P[S.prod].name} · ${sh.filter(s=>s[2]).length} sheets`:'Sheet list';
  ol.innerHTML=S.prod?sh.map(s=>`<li class="${s[2]?'':'off'}"><b>${s[0]}</b><span>${esc(s[1])}</span></li>`).join(''):'<li style="border:0;display:block" class="empty">Your inputs build the sheet list.</li>';
- $('#tot').innerHTML=S.prod?`<span>Fixed fee</span><span class="big">${money(price())}</span><small>Lump sum for the set, set by the sheets you need. Never billed by the hour.</small>`:'<small>The fee appears with the sheet list.</small>';
+ const f=S.prod&&FLAT[S.prod],rush=/Rush/.test(S.v.tat||'');
+ const how=f?(f.each?`Flat price for up to ${f.over} ${f.unit}, plus ${money(f.each)} for each ${f.one} after ${f.over}, all sheets included`:'Flat price for the set, all sheets included'):'Lump sum for the set, set by the sheets you need';
+ $('#tot').innerHTML=(S.prod?`<span>Fixed fee</span><span class="big">${money(price())}</span><small>${how}${adds().map(a=>`, plus ${money(a[1])} for the ${esc(a[0])}`).join('')}${rush?', with rush (+35%)':''}. Never billed by the hour.</small>`
+  +(f?`<small class="rev">${esc(REVISIONS)}</small><small class="vol">Ask about volume discounts.</small>`:''):'<small>The fee appears with the sheet list.</small>')+askHTML();
 }
 function fieldHTML(f){
  if(f.t==='sec')return `<div class="sec"><h3>${esc(f.l)}</h3>${f.h?`<p>${esc(f.h)}</p>`:''}</div>`;
@@ -4796,11 +5188,12 @@ function scopeModel(){
  const fmt=val(fieldById('fmt'))||'DWG + PDF',tat=val(fieldById('tat'))||'Standard (10 business days)';
  return {title:'Scope of work: '+p.name,site:v.site||'',loc:v.loc||'',fmt,
   method:HOW.map(([a,b])=>a+'. '+b),
-  deliverables:sh.map(s=>s[0]+' '+s[1]),inputs,eor,
+  deliverables:[...sh.map(s=>s[0]+' '+s[1]),...adds().map(a=>a[0]+': '+a[2])],inputs,eor,
   docs:ups.map(u=>u[1]+': '+S.files[u[0]].join(', ')),
-  assumptions:['Client-provided survey and reports are accurate and current.','The client provides the engineer of record, who reviews, directs and seals the work.','Drawings follow the client\'s title block and CAD standards when provided; otherwise ours.','One round of client comments is included. Each further round is a flat fee, agreed before that round starts.',...(S.prod==='tower'&&/^Yes/.test(v.wall||'')?['The retaining wall is a layout, not over 4 ft from the bottom of the footing to the top. The engineer of record designs and seals the wall.']:[])],
+  assumptions:['Client-provided survey and reports are accurate and current.','The client provides the engineer of record, who reviews, directs and seals the work.','Drawings follow the client\'s title block and CAD standards when provided; otherwise ours.',...(FLAT[S.prod]?[REVISIONS]:['One round of client comments is included. Each further round is a flat fee, agreed before that round starts.']),...(S.prod==='tower'&&/^Yes/.test(v.wall||'')?['The retaining wall is a layout, not over 4 ft from the bottom of the footing to the top. The engineer of record designs and seals the wall.']:[])],
   exclusions:['Engineering services and the engineering seal. Drawings are prepared for review and sealing by the client\'s engineer of record.','Structural, hydraulic or electrical calculations unless supplied by the engineer of record.','Field survey, geotechnical work and permitting.'],
-  schedule:[['Turnaround',tat+' from signed scope and complete inputs'],['Fee (lump sum)',money(price())]]};
+  accepted:flagsAccepted(),flagnotes:flagsNotes(),gaps:typeof swpppGaps==='function'?swpppGaps():[],
+  schedule:[['Turnaround',tat+' from signed scope and complete inputs'],...adds().map(a=>['Included in the fee: '+a[0],money(a[1])]),['Fee (lump sum)',money(price())]]};
 }
 function scopeHTML(){
  const m=scopeModel(),ul=a=>`<ul>${a.map(x=>`<li>${esc(x)}</li>`).join('')||'<li>None</li>'}</ul>`,tb=a=>`<table>${a.map(r=>`<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}</table>`;
@@ -4811,13 +5204,16 @@ function scopeHTML(){
  <h3>Design inputs we rely on</h3>${tb(m.inputs)}
  ${m.eor.length?`<h3>Engineer of record</h3>${tb(m.eor)}`:''}
  <h3>Documents provided by the client</h3>${ul(m.docs)}
+ ${m.accepted.length?`<h3>Checks the client accepted</h3>${ul(m.accepted)}`:''}
+ ${m.flagnotes.length?`<h3>Notes from the order checks</h3>${ul(m.flagnotes)}`:''}
+ ${m.gaps.length?`<h3>Left for the operators and the engineer to fill in</h3>${ul(m.gaps)}`:''}
  <h3>Assumptions</h3>${ul(m.assumptions)}
  <h3>Exclusions</h3>${ul(m.exclusions)}
  <h3>Schedule and fee</h3>${tb(m.schedule)}</div>`;
 }
 
 /* ---- Signed scope as a printable PDF (task 13). jsPDF loads only when asked. ---- */
-const FIRM='C & N COPLEN CONSULTANTS, LLC';
+const FIRM='C & N COPLEN CONSULTING, LLC';
 const FIRM_LINE='27126 Cutleaf Daisy Court, Hockley, TX 77447  ·  (832) 364-2457  ·  cbcoplen@msn.com';
 const JSPDF='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
 let jsPdfP=null;
@@ -4844,6 +5240,9 @@ function scopePDF(J){
  head('Design inputs we rely on');table(m.inputs);
  if(m.eor.length){head('Engineer of record');table(m.eor)}
  head('Documents provided by the client');bullets(m.docs);
+ if(m.accepted.length){head('Checks the client accepted');bullets(m.accepted)}
+ if(m.flagnotes.length){head('Notes from the order checks');bullets(m.flagnotes)}
+ if(m.gaps.length){head('Left for the operators and the engineer to fill in');bullets(m.gaps)}
  head('Assumptions');bullets(m.assumptions);
  head('Exclusions');bullets(m.exclusions);
  head('Schedule and fee');table(m.schedule);
@@ -4885,11 +5284,11 @@ function drawPanel(){
  if(S.signed){
   h=`<div class="done-box"><h2>Scope signed</h2><p class="ordno">${S.signed.no}</p><p class="lede">Signed by ${esc(S.signed.name)}, ${esc(S.signed.title)} at ${esc(S.signed.co)} on ${esc(S.signed.when)}.</p><div class="nav" style="justify-content:center"><button class="btn" id="pdf">Download signed scope (PDF)</button><button class="btn ghost" id="copy">Copy scope text</button><button class="btn ghost" id="new">Start a new order</button></div><p class="hint" id="pdfmsg" role="status">${esc(pdfName())}: letter size, with your signature, ready to print.</p><p class="hint" id="cmsg"></p></div>${sendHTML()}${exportHTML()}<div style="height:18px"></div>${scopeHTML()}`;
  }else if(S.step===0){
-  h=`<h2>Pick a drawing set</h2><p class="lede">Each set is drafted by AI and checked by a designer before it reaches you. The sheet list follows your inputs.</p><div class="prods">${Object.entries(P).map(([k,p])=>`<button class="prod ${S.prod===k?'on':''}" data-p="${k}"${ON_SITE.includes(k)?'':' hidden'} title="${esc(p.d)}"><b>${esc(p.name)}</b><span>${esc(p.d)}</span><i>From ${money(p.base)}</i></button>`).join('')}</div>${howHTML()}${navHTML(0,1)}`;
+  h=`<h2>Pick a drawing set</h2><p class="lede">Each set is drafted by AI and checked by a designer before it reaches you. The sheet list follows your inputs. <a href="kits/index.html">See sample sheets from each kind of set</a>.</p><div class="prods">${Object.entries(P).map(([k,p])=>`<button class="prod ${S.prod===k?'on':''}" data-p="${k}"${ON_SITE.includes(k)?'':' hidden'} title="${esc(p.d)}"><b>${esc(p.name)}</b><span>${esc(p.d)}</span><i>From ${money(p.base+(p.adds||[]).reduce((t,a)=>t+a[1],0))}</i></button>`).join('')}</div>${howHTML()}${navHTML(0,1)}`;
  }else if(S.step===1){
-  h=`<h2>${esc(P[S.prod].name)}: inputs</h2><p class="lede">${esc(P[S.prod].d)}</p><p class="lede">These set the sheet list and the drafting routine's parameters. Fields marked <span class="req">*</span> are required.</p><div class="grid">${allFields().filter(f=>!f.show||f.show(S.v)).map(fieldHTML).join('')}<div class="f wide"><label for="i_notes">Notes for this order</label><textarea id="i_notes" data-k="notes">${esc(S.v.notes||'')}</textarea></div></div>${navHTML(1,1)}`;
+  h=`<h2>${esc(P[S.prod].name)}: inputs</h2><p class="lede">${esc(P[S.prod].d)}</p><p class="lede">These set the sheet list and the drafting routine's parameters. Fields marked <span class="req">*</span> are required.</p><div class="grid">${allFields().filter(f=>!f.show||f.show(S.v)).map(fieldHTML).join('')}<div class="f wide"><label for="i_notes">Notes for this order</label><textarea id="i_notes" data-k="notes">${esc(S.v.notes||'')}</textarea></div></div>${flagsHTML()}${navHTML(1,1)}`;
  }else if(S.step===2){
-  h=`<h2>Upload your documents</h2><p class="lede">Required items are marked <span class="req">*</span>. Anything we don't have becomes an assumption in the scope.</p>${P[S.prod].up.map(u=>{const f=S.files[u[0]]||[];return `<div class="up ${f.length?'ok':''}"><b>${esc(u[1])}${u[2]?' <span class="req">*</span>':''}</b><label class="pick" for="u_${u[0]}">${f.length?'Replace':'Choose files'}</label><input type="file" multiple id="u_${u[0]}" data-u="${u[0]}">${u[3]?`<small>${esc(u[3])}</small>`:''}${f.length?`<div class="files">${f.map(esc).join(' · ')}</div>`:''}</div>`}).join('')}<p class="hint">This page lists your files but doesn't send them. Attach them when you email your order.</p>${navHTML(1,1)}`;
+  h=`<h2>Upload your documents</h2><p class="lede">Required items are marked <span class="req">*</span>. Anything we don't have becomes an assumption in the scope.</p>${P[S.prod].up.map(u=>{const f=S.files[u[0]]||[];return `<div class="up ${f.length?'ok':''}"><b>${esc(u[1])}${u[2]?' <span class="req">*</span>':''}</b><label class="pick" for="u_${u[0]}">${f.length?'Replace':'Choose files'}</label><input type="file" multiple id="u_${u[0]}" data-u="${u[0]}">${u[3]?`<small>${esc(u[3])}</small>`:''}${f.length?`<div class="files">${f.map(esc).join(' · ')}</div>`:''}</div>`}).join('')}<p class="hint">This page lists your files but doesn't send them. Attach them when you email your order.</p>${flagsHTML()}${navHTML(1,1)}`;
  }else if(S.step===3){
   h=`<h2>Review the scope</h2><p class="lede">This is the document you'll sign. Go back to change any input and it updates.</p>${scopeHTML()}${exportHTML()}${navHTML(1,1,'Accept and sign')}`;
  }else{
@@ -4917,6 +5316,7 @@ function next(){
   if(te.length){document.querySelectorAll('input.bad').forEach(i=>i.classList.remove('bad'));te.forEach(([id])=>$('#i_'+id)?.classList.add('bad'));
    e.innerHTML='Please fix:<ul>'+te.map(x=>`<li>${esc(x[1])}</li>`).join('')+'</ul>';$('#i_'+te[0][0])?.focus();return}
  }
+ if(S.step===1||S.step===2){const fp=flagsPending();if(fp.length){drawFlags();e.textContent=`Read the ${fp.length>1?fp.length+' checks':'check'} above. Change your inputs, or tick ${fp.length>1?'each one':'it'} to go on as entered.`;$('#flags')?.scrollIntoView?.({block:'center'});return}}
  if(S.step===2){const m=upMissing();if(m.length)return e.textContent='Still needed: '+m.map(u=>u[1]).join(', ')+'.'}
  if(S.step===4){
   const n=$('#sn').value.trim(),co=$('#sc').value.trim(),em=$('#se').value.trim();
@@ -4946,15 +5346,16 @@ document.addEventListener('click',e=>{
  if(t.dataset.p){const k=t.dataset.p;if(S.prod!==k){const keep=new Set([...COMMON.map(f=>f.id),'notes']);S.v=Object.fromEntries(Object.entries(S.v).filter(([id])=>keep.has(id)));S.files={};S.prod=k}return go(1)}
  if(t.dataset.go!=null&&!t.disabled)return go(+t.dataset.go);
  if(t.id==='next')return next();
- if(t.id==='new'){S={step:0,prod:null,v:{},files:{},signed:null};return drawPanel()}
+ if(t.id==='new'){S={step:0,prod:null,v:{},files:{},signed:null,ack:{}};return drawPanel()}
  if(t.id==='dlcsv')return saveCSV();
  if(t.id==='pdf')return savePDF();
  if(t.id==='cpord'){const no=()=>$('#ordmsg').textContent='Copy was blocked here. Open "Show the order" and select the text.';try{copyOrder().then(()=>$('#ordmsg').textContent=`Order copied. Paste it into an email to ${MAIL}.`,no)}catch(x){no()}return}
  if(t.id==='cpcsv'){navigator.clipboard.writeText(productCSV()).then(()=>$('#csvmsg').textContent='CSV copied.',()=>$('#csvmsg').textContent='Copy was blocked here. Open "Show the file" and select the text.');return}
  if(t.id==='copy'){const txt=$('#scopeDoc').innerText;navigator.clipboard.writeText(txt).then(()=>$('#cmsg').textContent='Scope copied.',()=>$('#cmsg').textContent='Copy was blocked here. Select the text below instead.')}
 });
-document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){S.v[k]=e.target.value;e.target.classList.remove('bad');if(k==='cmp'){drawPanel();return}drawIdx();drawSteps();save()}});
-document.addEventListener('change',e=>{const u=e.target.dataset.u;if(u){S.files[u]=[...e.target.files].map(f=>f.name);drawPanel()}});
+document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){S.v[k]=e.target.value;e.target.classList.remove('bad');if(k==='cmp'){drawPanel();return}drawIdx();drawFlags();drawSteps();save()}});
+document.addEventListener('change',e=>{const a=e.target.dataset.ack;if(a){const f=productFlags().find(x=>x.k===a);S.ack=S.ack||{};if(e.target.checked&&f)S.ack[a]=f.msg;else delete S.ack[a];drawSteps();save();const er=$('#err');if(er&&!flagsPending().length)er.textContent='';return}
+ const u=e.target.dataset.u;if(u){S.files[u]=[...e.target.files].map(f=>f.name);drawPanel()}});
 drawPanel();
 }
 </script>

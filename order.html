@@ -483,8 +483,9 @@ const OTHER_PRODUCTS={
    {id:'fall',l:'Way the ground falls across the lot',t:'sel',o:['South','Southwest','West','Northwest','North','Northeast','East','Southeast'],h:'With a survey we check this against the ground shots'},
    {id:'ex_slope',l:'Existing ground slope that way (%)',t:'num',h:'0.1 to 15. Blank = 1'},
    {id:'i_10',l:'10-year rainfall intensity for the storm pipes (in./hr)',t:'num',h:'1 to 15, from the city\'s criteria or NOAA Atlas 14. Blank = least pipe sizes and CONFIRM on the plan'},
-   {id:'det',l:'Dry detention pond',t:'sel',o:['No','Yes'],h:'When the city wants detention. It goes in the low corner'},
-   {id:'det_vol',l:'Detention storage from the drainage report (cubic ft)',t:'num',show:v=>v.det==='Yes',h:'100 to 500,000. Blank = 1 in. of runoff from the whole lot, a placeholder'},
+   {id:'det',l:'Detention on the site',t:'sel',o:['No','Yes'],h:'When the city wants detention'},
+   {id:'det_type',l:'Kind of detention',t:'sel',o:['Dry pond in the low corner','Underground pipes under the front parking'],show:v=>v.det==='Yes',h:'Underground storage keeps the lot for parking. The pipe, its loading and the outlet control are the vendor\'s and the engineer\'s'},
+   {id:'det_vol',l:'Detention storage from the drainage report (cubic ft)',t:'num',show:v=>v.det==='Yes',h:'100 to 500,000. Blank = a placeholder: underground storage on a city street holds what City of Houston IDM (2026) Table 9.8 asks; otherwise 1 in. of runoff from the whole lot'},
    {t:'sec',l:'Construction traffic control'},
    {id:'tcp',l:'Traffic control plan for the drive work in the street',t:'sel',o:['Yes','No'],h:'Typical layouts; the city\'s or TxDOT\'s standard sheets govern'},
    {id:'tcp_close',l:'What the drive work takes from the front street',t:'sel',o:['The near travel lane','The shoulder or parking lane only'],show:v=>v.tcp!=='No'},
@@ -2206,7 +2207,9 @@ const RETAIL_SPEC=[
  ["c_pave", "E", null, "num", [0.5, 1], "0.9", false],
  ["c_land", "E", null, "num", [0.1, 0.6], "0.3", false],
  ["det", "E", "det", "yn", null, "N", false],
+ ["det_type", "E", "det_type", "code", ["POND", "UG"], "POND", false],
  ["det_vol", "E", "det_vol", "num", [100, 500000], "blank", false],
+ ["ug_dia", "E", null, "int", [24, 120], "60", false],
  ["pond_d", "E", null, "num", [1, 6], "3", false],
  ["pond_ss", "E", null, "num", [3, 6], "4", false],
  ["pond_fb", "E", null, "num", [0.5, 2], "1", false],
@@ -2239,22 +2242,23 @@ const RETAIL_GROUPS={"A": "Project and title block", "B": "Lot and streets", "C"
 
 /* A select field's options, in the order of the spec's allowed codes. */
 const RETAIL_SEL={st_type:['CURB','DITCH'],st_class:['CITY','TXDOT'],side_st:['NONE','E','W'],dt:['Y','N'],dt_side:['E','W'],side_drive:['Y','N'],
- pave:['CONC','ASPH'],fall:['S','SW','W','NW','N','NE','E','SE'],det:['N','Y'],tcp:['Y','N'],tcp_close:['LANE','SHOULDER'],impaired:['UNK','Y','N'],
+ pave:['CONC','ASPH'],fall:['S','SW','W','NW','N','NE','E','SE'],det:['N','Y'],det_type:['POND','UG'],tcp:['Y','N'],tcp_close:['LANE','SHOULDER'],impaired:['UNK','Y','N'],
  washout:['Y','N'],fuel:['N','Y'],stock:['Y','N'],perim:['SF','LOG'],insp:['STORM','WEEKLY'],stab:['SEED','SOD','HYDRO']};
 
 /* The layout the page's fields give, with retail_params.py's defaults for the keys the page does not ask for (9 x 18 ft
    stalls, 24 ft aisles, 10 ft street and 5 ft edge strips, 6 ft walk, 12 ft drive-through lane with a 4 ft island,
-   3 ft deep pond with 4:1 slopes and 1 ft of freeboard, twice as long as wide). Same rules as pond_dims(), pond_box(),
-   env(), inner(), bldg_box(), dt_box(), bays(), row_segs(), stalls() and the derived bldg_x there. */
+   3 ft deep pond with 4:1 slopes and 1 ft of freeboard, twice as long as wide, 60 in. underground storage pipes). Same
+   rules as pond_dims(), pond_box(), env(), inner(), bldg_box(), dt_box(), bays(), row_segs(), stalls(), imp_area(),
+   hou_det(), ug_need(), ug_runs(), ug_box() and the derived bldg_x there. */
 const RETAIL_DIRS={N:[0,1],NE:[1,1],E:[1,0],SE:[1,-1],S:[0,-1],SW:[-1,-1],W:[-1,0],NW:[-1,1]};
 // 2012 Texas Accessibility Standards Table 208.2 (retail_params.ADA_TABLE)
 const RETAIL_ADA=[[25,1],[50,2],[75,3],[100,4],[150,5],[200,6],[300,7],[400,8],[500,9]];
 const retailCeil=x=>Math.abs(x-Math.round(x))<=1e-9?Math.round(x):Math.ceil(x);
 function retailGeom(v){
- const D={stall_w:9,stall_l:18,aisle:24,side_aisle:24,front_buf:10,edge_buf:5,walk_w:6,dt_w:12,pond_d:3,pond_ss:4,pond_fb:1,pond_lw:2};
+ const D={stall_w:9,stall_l:18,aisle:24,side_aisle:24,front_buf:10,edge_buf:5,walk_w:6,dt_w:12,pond_d:3,pond_ss:4,pond_fb:1,pond_lw:2,ug_dia:60,det_type:'POND',st_class:'CITY'};
  v={...D,...v};
- const ISL=4,GAP=5,CAR=8,VAN=11,AA=5;
- const buf=s=>v.side_st===s?v.front_buf:v.edge_buf,pondOn=v.det==='Y';
+ const ISL=4,GAP=5,CAR=8,VAN=11,AA=5,UG_GAP=2,UG_EDGE=5;
+ const buf=s=>v.side_st===s?v.front_buf:v.edge_buf,pondOn=v.det==='Y'&&v.det_type==='POND',ugOn=v.det==='Y'&&v.det_type==='UG';
  const corner=()=>{const [ux,uy]=RETAIL_DIRS[v.fall];return (uy>0?'N':'S')+(ux>0?'E':ux<0?'W':(v.side_st==='E'?'W':'E'))};
  const pit=(w,l,d,z)=>d*(w*l+z*d*(w+l)+4/3*z*z*d*d);
  const pondBox=()=>{const need=v.det_vol!=null?v.det_vol:v.lot_w*v.lot_l/12,d=v.pond_d,z=v.pond_ss,r=v.pond_lw;
@@ -2263,6 +2267,11 @@ function retailGeom(v){
   const x0=c[1]==='W'?buf('W'):v.lot_w-buf('E')-tw,y0=c[0]==='S'?v.front_buf:v.lot_l-v.edge_buf-tl;return [x0,y0,x0+tw,y0+tl]};
  const env=()=>{let x0=buf('W'),x1=v.lot_w-buf('E');if(pondOn){const b=pondBox();if(corner()[1]==='W')x0=b[2]+GAP;else x1=b[0]-GAP}
   return [x0,v.front_buf,x1,v.lot_l-v.edge_buf]};
+ // City of Houston IDM (2026) Table 9.8: 0.8 ac-ft per acre of impervious area to 20 acres, 0.75 above (CONFIRM: EOR)
+ const houDet=()=>(v.lot_w*v.lot_l/43560<=20?0.8:0.75)*(v.lot_w-buf('W')-buf('E'))*(v.lot_l-v.front_buf-v.edge_buf);
+ const ugNeed=()=>v.det_vol!=null?v.det_vol:v.st_class==='CITY'?houDet():v.lot_w*v.lot_l/12;
+ const ugRuns=()=>{const e=env(),L=e[2]-e[0]-2*UG_EDGE,a=Math.PI*(v.ug_dia/24)**2;return [Math.max(1,retailCeil(ugNeed()/(a*L))),L,v.ug_dia/12+UG_GAP]};
+ const ugBox=()=>{const [n,L,s]=ugRuns(),e=env(),x0=e[0]+UG_EDGE,y0=e[1]+UG_EDGE;return [x0,y0,x0+L,y0+n*s-UG_GAP]};
  const laneRoom=v.dt==='Y'?v.dt_w+ISL:0;
  const inner=()=>{const e=env();return [e[0]+v.side_aisle,e[2]-v.side_aisle]};
  if(v.bldg_x==null){const [a,b]=inner();v.bldg_x=a+(b-a-v.bldg_w-laneRoom)/2+(v.dt==='Y'&&v.dt_side==='W'?laneRoom:0)}
@@ -2283,7 +2292,7 @@ function retailGeom(v){
   let n=0,reg=0;for(let i=0;i<20;i++){reg=others+fit(seg[1]-seg[0]-adaW(n),sw);const need=adaReq(reg+n);if(need<=n)break;n=need}
   const gw=adaW(n);if(gw>seg[1]-seg[0]+1e-9)return [others,n,vans(n),null];
   const g0=Math.min(Math.max(cx-gw/2,seg[0]),seg[1]-gw);return [reg,n,vans(n),[g0,g0+gw]]};
- return {v,pondOn,pondBox,env,inner,bb,walkY,laneRoom,bays,stalls};
+ return {v,pondOn,ugOn,pondBox,env,inner,bb,walkY,laneRoom,bays,stalls,houDet,ugNeed,ugRuns,ugBox,UG_EDGE};
 }
 
 /* Same ranges and cross-checks as retail_params.py, so an exported file always loads. */
@@ -2302,7 +2311,7 @@ function retailErrors(){
  }
  const v={lot_w:n('lot_w'),lot_l:n('lot_l'),st_type:code('st_type')||'CURB',st_back:n('st_back')??12,side_st:code('side_st')||'NONE',
   bldg_w:n('bldg_w'),bldg_l:n('bldg_l'),bldg_rear:n('bldg_rear')??45,dt:code('dt')||'Y',dt_side:code('dt_side')||'E',
-  fall:code('fall')||'S',det:code('det')||'N',det_vol:n('det_vol')};
+  fall:code('fall')||'S',det:code('det')||'N',det_type:code('det_type')||'POND',det_vol:n('det_vol'),st_class:code('st_class')||'CITY'};
  if(v.st_type==='DITCH'&&2+2*3*1.5+2>v.st_back+1e-9)
   E.push(['st_back',`With a roadside ditch the right-of-way strip needs at least 13 ft from the lot line to the edge of pavement, to hold the ditch (about 11 ft across) and 2 ft to spare.`]);
  if(!bad&&v.lot_w!=null&&v.lot_l!=null&&v.bldg_w!=null&&v.bldg_l!=null){
@@ -2320,6 +2329,8 @@ function retailErrors(){
    if(g.bb[1]-G.walk_w<=e[1])E.push(['bldg_l','The building front reaches the landscape strip along the street. Make the building shallower or move it toward the rear lot line.']);
    else if(!g.bays().length)E.push(['bldg_l',`Only ${Math.round(g.walkY-e[1])} ft is left between the street strip and the walk; one row of parking and its aisle need ${G.stall_l+G.aisle} ft. Make the building shallower or move it toward the rear lot line.`]);
    else if(g.stalls()[3]==null)E.push(['bldg_w','The accessible spaces do not fit in the parking row in front of the building.']);
+   else if(g.ugOn&&g.ugBox()[3]>g.walkY-g.UG_EDGE+0.01){const b=g.ugBox(),r=g.ugRuns();
+    E.push([v.det_vol!=null?'det_vol':'det_type',`The underground storage needs ${r[0]} runs of ${G.ug_dia} in. pipe, ${Math.round(b[3]-b[1])} ft deep, but only ${Math.round(g.walkY-g.UG_EDGE-b[1])} ft fit under the front parking. Give the volume from the drainage report, or choose a pond.`])}
   }
  }
  const ph=txt('phases');
@@ -2339,7 +2350,7 @@ function retailErrors(){
    30 ft drives with 20 ft returns, 24 ft side aisles, 4.0 spaces per 1,000 sq ft, 20 ft per stacked car, a 24 x 12 ft
    dumpster enclosure on the rear aisle. Twin tested against the LISP by test_order_failsafe_retail.js. */
 function retailReview(v){
- v={bldg_rear:45,dt:'Y',dt_side:'E',fall:'S',det:'N',side_st:'NONE',...Object.fromEntries(Object.entries(v).filter(([,x])=>x!=null))};
+ v={bldg_rear:45,dt:'Y',dt_side:'E',fall:'S',det:'N',det_type:'POND',side_st:'NONE',...Object.fromEntries(Object.entries(v).filter(([,x])=>x!=null))};
  const g=retailGeom(v),G=g.v,R={},e=g.env(),bb=g.bb,s=g.stalls();
  const DW=30,DR=20,CARL=20,DUMPD=12;
  R.area=G.bldg_w*G.bldg_l;
@@ -2364,7 +2375,8 @@ function retailReview(v){
   const gap=drives[1][1]-drives[0][1]-DW-2*DR;if(gap<40)R.gap=gap;
  }
  if(!city)R.txdot=true;
- if(G.det==='Y'&&G.det_vol==null)R.pond=true;
+ if(g.pondOn&&G.det_vol==null)R.pond=true;
+ if(g.ugOn){R.ug=g.ugRuns()[0];R.ugDia=g.v.ug_dia;if(G.det_vol==null)R.ugVol=retailCeil(g.houDet())}
  return R;
 }
 function retailFlags(){
@@ -2374,7 +2386,7 @@ function retailFlags(){
  const code=id=>{const f=fieldById(id);return shown(f)?RETAIL_SEL[id][f.o.indexOf(val(f))]:undefined};
  const v={lot_w:n('lot_w'),lot_l:n('lot_l'),st_type:code('st_type')||'CURB',st_back:n('st_back')??12,side_st:code('side_st')||'NONE',
   bldg_w:n('bldg_w'),bldg_l:n('bldg_l'),bldg_rear:n('bldg_rear')??45,dt:code('dt')||'Y',dt_side:code('dt_side')||'E',
-  fall:code('fall')||'S',det:code('det')||'N',det_vol:n('det_vol'),pk_req:n('pk_req'),dt_stack:n('dt_stack'),drives:n('drives'),
+  fall:code('fall')||'S',det:code('det')||'N',det_type:code('det_type')||'POND',det_vol:n('det_vol'),pk_req:n('pk_req'),dt_stack:n('dt_stack'),drives:n('drives'),
   side_drive:code('side_drive'),st_class:code('st_class')||'CITY'};
  if(v.lot_w!=null&&v.lot_l!=null&&v.bldg_w!=null&&v.bldg_l!=null){
   const R=retailReview(v),f=x=>Math.round(x).toLocaleString('en-US');
@@ -2382,11 +2394,12 @@ function retailFlags(){
   if(R.size!=null)add('confirm','retail-size','bldg_w',`The building is ${f(R.size)} sq ft. The layout is made for a 10,000 to 15,000 sq ft store; we check the parking and drive-through by hand for this one.`);
   if(R.stack!=null)add('confirm','retail-stack','dt_stack',`The drive-through lane stacks about ${R.stack} cars behind the window, fewer than the ${v.dt_stack??8} the city wants. CONFIRM the stacking with the city, or move the lane.`);
   if(R.dump)add('confirm','retail-dump','bldg_rear',`With ${v.bldg_rear??45} ft behind the building, the dumpster enclosure narrows the rear drive aisle below 24 ft. 41 ft or more keeps it clear; otherwise we place the enclosure elsewhere on C-1.`);
-  for(const c of R.corner)add('confirm','retail-corner-'+c.side,c.side==='S'?'drives':'side_drive',`A drive ${c.side==='S'?'on the front street':'on the side street'} ends ${f(c.dist)} ft from the other street's lot line; City of Houston IDM Table 15.08.03 asks ${c.need} ft (100 ft on a major thoroughfare or a bus route). CONFIRM with the city.`);
-  if(R.twoNarrow)add('confirm','retail-two-drives','drives',`Two drives on ${f(v.lot_w)} ft of frontage: City of Houston IDM Table 15.08.03 allows one drive up to 170 ft. CONFIRM with the city, or choose one drive.`);
-  if(R.gap!=null)add('confirm','retail-drive-gap','drives',`The two drives' returns are ${f(R.gap)} ft apart; City of Houston IDM Table 15.08.03 asks 40 ft. CONFIRM with the city, or choose one drive.`);
+  for(const c of R.corner)add('confirm','retail-corner-'+c.side,c.side==='S'?'drives':'side_drive',`A drive ${c.side==='S'?'on the front street':'on the side street'} ends ${f(c.dist)} ft from the other street's lot line; City of Houston IDM (2026) Table 15.8 asks ${c.need} ft (100 ft on a major thoroughfare or a bus route). CONFIRM with the city.`);
+  if(R.twoNarrow)add('confirm','retail-two-drives','drives',`Two drives on ${f(v.lot_w)} ft of frontage: City of Houston IDM (2026) Table 15.8 allows one drive up to 170 ft. CONFIRM with the city, or choose one drive.`);
+  if(R.gap!=null)add('confirm','retail-drive-gap','drives',`The two drives' returns are ${f(R.gap)} ft apart; City of Houston IDM (2026) Table 15.8 asks 40 ft. CONFIRM with the city, or choose one drive.`);
   if(R.txdot)add('note','retail-txdot','st_class','The front street is TxDOT\'s: the drives need a TxDOT access permit, and TxDOT\'s standards and access management manual govern them. CONFIRM: TXDOT.');
   if(R.pond)add('note','retail-pond','det_vol','No detention volume given: the pond holds 1 in. of runoff from the whole lot until the drainage report sets it. CONFIRM: EOR.');
+  if(R.ug!=null)add('note','retail-ug','det_type',`Underground storage: ${R.ug} runs of ${R.ugDia} in. pipe under the front parking${R.ugVol!=null?(v.st_class==='CITY'?`, sized for what City of Houston IDM (2026) Table 9.8 asks (about ${f(R.ugVol)} cu ft) until the drainage report sets the volume`:', sized for 1 in. of runoff from the whole lot until the drainage report sets the volume'):''}. The pipe, its loading and the outlet control are the vendor's and the engineer's. CONFIRM: VENDOR, EOR.`);
  }
  const sv=(S.files&&S.files.survey)||[];
  if(sv.length&&!sv.some(x=>/\.(csv|txt|xml|landxml|pnt)$/i.test(x)))
@@ -5353,7 +5366,11 @@ document.addEventListener('click',e=>{
  if(t.id==='cpcsv'){navigator.clipboard.writeText(productCSV()).then(()=>$('#csvmsg').textContent='CSV copied.',()=>$('#csvmsg').textContent='Copy was blocked here. Open "Show the file" and select the text.');return}
  if(t.id==='copy'){const txt=$('#scopeDoc').innerText;navigator.clipboard.writeText(txt).then(()=>$('#cmsg').textContent='Scope copied.',()=>$('#cmsg').textContent='Copy was blocked here. Select the text below instead.')}
 });
-document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){S.v[k]=e.target.value;e.target.classList.remove('bad');if(k==='cmp'){drawPanel();return}drawIdx();drawFlags();drawSteps();save()}});
+/* a choice that shows or hides other questions (det = Yes shows the kind of detention and the volume) redraws the
+   panel, with the cursor back in the field */
+const shownIds=()=>S.prod?allFields().filter(f=>f.id&&(!f.show||f.show(S.v))).map(f=>f.id).join():'';
+document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){const was=shownIds();S.v[k]=e.target.value;e.target.classList.remove('bad');
+ if(k==='cmp'||shownIds()!==was){drawPanel();save();document.getElementById('i_'+k)?.focus();return}drawIdx();drawFlags();drawSteps();save()}});
 document.addEventListener('change',e=>{const a=e.target.dataset.ack;if(a){const f=productFlags().find(x=>x.k===a);S.ack=S.ack||{};if(e.target.checked&&f)S.ack[a]=f.msg;else delete S.ack[a];drawSteps();save();const er=$('#err');if(er&&!flagsPending().length)er.textContent='';return}
  const u=e.target.dataset.u;if(u){S.files[u]=[...e.target.files].map(f=>f.name);drawPanel()}});
 drawPanel();

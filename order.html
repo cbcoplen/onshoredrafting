@@ -1058,6 +1058,15 @@ const OTHER_PRODUCTS={
    {id:'covers',l:'Ground of another kind',t:'text',h:'Up to 20, separated by ; as NAME:KIND:X:Y:W:L, KIND GRASS, BRUSH or WOODS. For example PASTURE:GRASS:100:100:400:300'},
    {id:'strip_d',l:'Topsoil strip depth (in.)',t:'num',h:'0 to 24. Blank = 6'},
    {id:'grub_d',l:'Grubbing depth for stumps and roots (in.)',t:'num',h:'6 to 48. Blank = 18'},
+   {t:'sec',l:'Existing ground and surfaces',h:'Optional. We build the existing ground and the stripped ground (the existing ground less the strip depth where it is cleared) as two surfaces, and the strip quantity is the volume between them. In Civil 3D they come in as TIN surfaces. Blank = a flat plane, which gives the same strip.'},
+   {id:'cell',l:'Surface grid spacing (ft)',t:'num',h:'5 to 100. Each surface is an elevation at each grid point; a smaller spacing follows the limits and the tree zones closer (40,000 points at most). Blank = 10, bigger on a very big site'},
+   {id:'eg_z',l:'Existing ground at the southwest corner (ft)',t:'num',min:'',h:'-100 to 10,000. Blank = 100'},
+   {id:'eg_sx',l:'Existing ground slope rising to the east (%)',t:'num',min:'',h:'-20 to 20, negative falls. Blank = 0'},
+   {id:'eg_sy',l:'Existing ground slope rising to the north (%)',t:'num',min:'',h:'-20 to 20, negative falls. Blank = 0'},
+   {id:'eg_pts',l:'Spot shots',t:'text',h:'Up to 60, separated by ; as X:Y:Z, ft from the southwest corner and the elevation. With shots the ground is drawn through them and the four corners. For example 0:0:12.4; 300:0:13.8; 300:200:13.1'},
+   {id:'eg_src',l:'Survey file or Civil 3D surface',t:'text',h:'Optional. The name of a points CSV or LandXML file you will send with the survey, or C3D: and the name of a surface in your drawing. It takes the place of the plane and the shots; the surveyor confirms it'},
+   {id:'eg_e0',l:'Survey easting of the southwest corner (ft)',t:'num',min:'',h:'With the survey file. Blank = 0'},
+   {id:'eg_n0',l:'Survey northing of the southwest corner (ft)',t:'num',min:'',h:'With the survey file. Blank = 0'},
    {t:'sec',l:'Stockpiles and disposal',h:'Optional. Where the stripped topsoil is piled, and how the cleared trees and brush leave.'},
    {id:'piles',l:'Topsoil stockpiles',t:'text',h:'Up to 10, separated by ; as NAME:X:Y:W:L:H, the southwest corner and the base size, ft, and the height, 2 to 30 ft. For example SP-1:1150:100:120:200:8'},
    {id:'pile_ss',l:'Stockpile side slope (horizontal to 1 vertical)',t:'num',h:'1.5 to 5. Blank = 3'},
@@ -1073,7 +1082,9 @@ const OTHER_PRODUCTS={
    ['geo','Geotechnical report',0,'For the topsoil strip depth']],
   sheets:v=>[['T-1','Title sheet & vicinity map',1],['G-1','General notes & legend',1],['CG-1','Clearing & grubbing plan',1],
    ['CG-2','Clearing & grubbing details',1],['CG-3','Clearing & grubbing schedules',1]]},
- earth:{name:'Grading & earthwork plan',d:'The grading and earthwork set for a site: the existing ground, the cleared and stripped ground, the subgrade and the finished grade as four surfaces on one grid, with the pads, their side slopes to the existing ground, the cut and fill, and the takeoff with your shrink and swell. The plan shows each stage\'s contours, the cut and fill plan shows how deep it digs and fills, the sections cut across the site, and the takeoff gives the strip, cut, fill, undercut, base and the import or export. In Civil 3D the four surfaces come in as TIN surfaces from one LandXML file. We flag deep fill, digging below the groundwater and pads that run off the grid. The pads, the elevations and the soil numbers come from your layout and geotechnical report; the geotechnical engineer and the engineer of record confirm them.',base:2000,
+ earth:{name:'Grading & earthwork plan',
+  adds:v=>/^Follow/.test(v.grade_opt||'')?[['grading option that follows the existing ground',500,'the pads set to the existing ground under each one, so water runs as it does now; a pad steeper than the usable slope is flagged']]
+   :/^As ordered/.test(v.grade_opt||'')?[['grading option as ordered for building',500,'the pads at the ordered elevations and slopes, with the cut and fill that takes']]:[],d:'The grading and earthwork set for a site: the existing ground, the cleared and stripped ground, the subgrade and the finished grade as four surfaces on one grid, with the pads, their side slopes to the existing ground, the cut and fill, and the takeoff with your shrink and swell. The plan shows each stage\'s contours, the cut and fill plan shows how deep it digs and fills, the sections cut across the site, the takeoff gives the strip, cut, fill, undercut, rough grading, each final cover and the import or export, and the area cover plan hatches each pad with its final cover and its quantity. We balance the cut and fill unless you pick another grading option, and the takeoff compares all three. In Civil 3D the four surfaces come in as TIN surfaces from one LandXML file. We flag deep fill, digging below the groundwater and pads that run off the grid. The pads, the elevations and the soil numbers come from your layout and geotechnical report; the geotechnical engineer and the engineer of record confirm them.',base:2000,
   f:[{t:'sec',l:'Site and grid',h:'We draw the site as a rectangle. Measure from the southwest corner of the site.'},
    {id:'site_w',l:'Site east to west (ft)',t:'num',req:1,h:'100 to 10,000'},
    {id:'site_l',l:'Site south to north (ft)',t:'num',req:1,h:'100 to 10,000'},
@@ -1106,6 +1117,11 @@ const OTHER_PRODUCTS={
    {id:'cont',l:'Contour interval (ft)',t:'num',h:'0.5 to 10, also the cut and fill interval. Blank = 1'},
    {id:'sec_ay',l:'Section A-A runs east to west at Y (ft)',t:'num',h:'0 to the site length. Blank = the middle'},
    {id:'sec_bx',l:'Section B-B runs south to north at X (ft)',t:'num',h:'0 to the site width. Blank = the middle'},
+   {t:'sec',l:'Grading option and final cover',h:'We balance the cut and fill unless you pick another option. The takeoff compares all three, and the area cover plan hatches each pad with its final cover.'},
+   {id:'grade_opt',l:'Grading option',t:'sel',o:['Balanced: the pads move up or down together until the cut balances the fill','Follow the existing ground: each pad follows the ground under it, so water runs as it does now','As ordered for building: the pads at your elevations and slopes, whatever cut and fill that takes'],h:'Balanced is the default and is in the price. Each of the other two is an add-on, $500. Following the ground moves the least soil but can come out steeper than the slope below.'},
+   {id:'flow_max',l:'Steepest usable pad slope (%)',t:'num',show:v=>v.grade_opt!=null&&/^Follow/.test(v.grade_opt),h:'0.5 to 10. A pad that follows the ground steeper than this is flagged. Blank = 2'},
+   {id:'cover_def',l:'Final cover on the pads',t:'sel',o:['Yard gravel','Pea gravel','Aggregate base','Concrete paving','Asphalt paving','Topsoil and seed'],h:'As thick as the pad section above. Blank = yard gravel'},
+   {id:'pad_cover',l:'Final cover by pad',t:'text',h:'Optional, for pads with another cover or thickness, separated by ; as NAME:COVER:THK in inches, the cover being YARD_GRAVEL, PEA_GRAVEL, AGG_BASE, CONCRETE, ASPHALT or TOPSOIL_SEED. For example TANKS:PEA_GRAVEL:6'},
    {t:'sec',l:'Where the site is',h:'Optional. Puts a USGS vicinity map on the title sheet. Decimal degrees, as a phone or online map shows them.'},
    {id:'site_lat',l:'Latitude',t:'num',min:'',h:'For example 29.7604'},
    {id:'site_lon',l:'Longitude',t:'num',min:'',h:'Negative in the United States, for example -95.3698'}],
@@ -1113,7 +1129,7 @@ const OTHER_PRODUCTS={
    ['survey','Topographic survey',0,'The existing ground: a points file, LandXML or a Civil 3D surface'],
    ['geo','Geotechnical report',0,'The strip depth, undercut, shrink and swell, compaction and groundwater']],
   sheets:v=>[['T-1','Title sheet & vicinity map',1],['G-1','General notes & legend',1],['EW-1','Grading plan',1],
-   ['EW-2','Cut & fill plan',1],['EW-3','Grading sections',1],['EW-4','Earthwork takeoff',1]]},
+   ['EW-2','Cut & fill plan',1],['EW-3','Grading sections',1],['EW-4','Earthwork takeoff',1],['EW-5','Area cover plan',1]]},
  model:{name:'3D model for Navisworks',d:'One 3D model of your site from the CNC sets you already have: the buried lines of the underground composite, the tank foundations with their shells and anchor bolts, the building foundations with a plain box for each building, and the existing and finished grading surfaces. Every object is a closed 3D mesh at its true elevation, on its own layer by system, and carries its name, size, material and elevations as data Navisworks can show; a list of the objects comes with it as a CSV. Open the drawing in Civil 3D or append it in Navisworks to look for clashes. The key plan shows where every object is, the schedule lists each one, and we flag each buried line whose box meets a foundation for a first look. We model what your sets show and design nothing new; reinforcing stays in the 2D details. The engineer of record and your Navisworks user confirm it.',base:1500,
   f:[{t:'sec',l:'Source sets',h:'Name the CNC parameter files of the sets to put in the model, one or more, and upload them below. Each set keeps its own grid; give where its southwest corner sits on the model\'s grid when the sets do not share one.'},
    {id:'ug_file',l:'Underground composite parameter file',t:'text',h:'The CNC parameter file (.csv) of your underground composite set, for example sample-plant-ug.csv. Upload it below. Blank = not in the model'},
@@ -4547,6 +4563,14 @@ const CLEAR_SPEC=[
  ["cover_def", "E", "cover_def", "code", ["GRASS", "BRUSH", "WOODS"], "BRUSH", false],
  ["covers", "E", "covers", "text", null, "blank", false],
  ["strip_d", "E", "strip_d", "num", [0, 24], "6", false],
+ ["cell", "E", "cell", "num", [5, 100], "blank", false],
+ ["eg_z", "E", "eg_z", "num", [-100, 10000], "100", false],
+ ["eg_sx", "E", "eg_sx", "num", [-20, 20], "0", false],
+ ["eg_sy", "E", "eg_sy", "num", [-20, 20], "0", false],
+ ["eg_pts", "E", "eg_pts", "text", null, "blank", false],
+ ["eg_src", "E", "eg_src", "text", null, "blank", false],
+ ["eg_e0", "E", "eg_e0", "num", [-100000000.0, 100000000.0], "0", false],
+ ["eg_n0", "E", "eg_n0", "num", [-100000000.0, 100000000.0], "0", false],
  ["grub_d", "E", "grub_d", "num", [6, 48], "18", false],
  ["piles", "F", "piles", "text", null, "blank", false],
  ["pile_ss", "F", "pile_ss", "num", [1.5, 5], "3", false],
@@ -4614,6 +4638,14 @@ function clearErrors(){
  const lat=n('site_lat'),lon=n('site_lon');
  if((lat==null)!==(lon==null))E.push([lat==null?'site_lat':'site_lon','Give both latitude and longitude, or neither.']);
  const sw=n('site_w'),sl=n('site_l'),lr=raw('limits');
+ if(!bad&&sw!=null&&sl!=null){
+  const cell=n('cell'),c0=v=>(Math.max(1,Math.ceil(sw/v-1e-9))+1)*(Math.max(1,Math.ceil(sl/v-1e-9))+1),pts=cell==null?0:c0(cell);
+  if(pts>EARTH_MAX.nodes)E.push(['cell',`Surface grid spacing: a ${ewG(cell)} ft grid on this site has ${pts.toLocaleString('en-US')} points; ${EARTH_MAX.nodes.toLocaleString('en-US')} at most. Use a bigger spacing, or leave it blank.`]);
+  const ss=ewShots(raw('eg_pts'));
+  if(typeof ss==='string')E.push(['eg_pts',`Spot shots: ${ss}.`]);
+  else ss.forEach(([x,y,z],k)=>{
+   if(!(x>=-1e-9&&x<=sw+1e-9&&y>=-1e-9&&y<=sl+1e-9))E.push(['eg_pts',`Spot shots: shot ${k+1} (${ewG(x)},${ewG(y)}) is outside the site (${Math.round(sw)} by ${Math.round(sl)} ft).`]);
+   else if(!(z>=-100-1e-9&&z<=10000+1e-9))E.push(['eg_pts',`Spot shots: shot ${k+1}: Z is -100 to 10,000.`])})}
  if(lr==='')return E;
  const cs=clCorners(lr);
  if(typeof cs==='string'){E.push(['limits',`Limits: ${cs}.`]);return E}
@@ -4727,11 +4759,16 @@ const EARTH_SPEC=[
  ["resp_d", "E", "resp_d", "num", [0, 12], "4", false],
  ["cont", "F", "cont", "num", [0.5, 10], "1", false],
  ["sec_ay", "F", "sec_ay", "num", [0, 10000], "blank", false],
- ["sec_bx", "F", "sec_bx", "num", [0, 10000], "blank", false]];
-const EARTH_GROUPS={"A": "Project and title block", "B": "Site and grid", "C": "Existing ground", "D": "Geotechnical", "E": "Pads and slopes", "F": "Sheets"};
+ ["sec_bx", "F", "sec_bx", "num", [0, 10000], "blank", false],
+ ["grade_opt", "G", "grade_opt", "code", ["BAL", "FLOW", "BUILD"], "BAL", false],
+ ["flow_max", "G", "flow_max", "num", [0.5, 10], "2", false],
+ ["cover_def", "G", "cover_def", "code", ["YARD_GRAVEL", "PEA_GRAVEL", "AGG_BASE", "CONCRETE", "ASPHALT", "TOPSOIL_SEED"], "YARD_GRAVEL", false],
+ ["pad_cover", "G", "pad_cover", "text", null, "blank", false]];
+const EARTH_GROUPS={"A": "Project and title block", "B": "Site and grid", "C": "Existing ground", "D": "Geotechnical", "E": "Pads and slopes", "F": "Sheets", "G": "Grading option and final cover"};
 /* END-GENERATED-SPEC EARTH */
 
-const EARTH_SEL={};
+const EARTH_SEL={grade_opt:['BAL','FLOW','BUILD'],cover_def:['YARD_GRAVEL','PEA_GRAVEL','AGG_BASE','CONCRETE','ASPHALT','TOPSOIL_SEED']};
+const EARTH_COVERS=EARTH_SEL.cover_def;
 /* Same as earth_params.py: the most pads, shots and grid points, and the name rules. */
 const EARTH_MAX={pads:12,shots:60,nodes:40000},EARTH_NAME=/^[A-Z0-9][A-Z0-9-]{0,11}$/,EARTH_NUM=/^-?(\d+\.?\d*|\.\d+)$/,
  EARTH_SHEET=/^(?:[A-Z]|EW)-\d{1,2}(?![\d-])/;
@@ -4793,6 +4830,17 @@ function earthErrors(){
   else if(!(p.x>=-eps&&p.y>=-eps&&p.x+p.w<=sw+eps&&p.y+p.l<=sl+eps))E.push(['pads',`Pads: ${p.name} runs outside the site (${W} by ${L} ft).`]);
   if(!(p.z>=-100-eps&&p.z<=10000+eps))E.push(['pads',`Pads: ${p.name}: Z is -100 to 10,000.`]);
   if(!(p.sx>=-10-eps&&p.sx<=10+eps&&p.sy>=-10-eps&&p.sy<=10+eps))E.push(['pads',`Pads: ${p.name}: SX and SY are -10 to 10 %.`])}
+ /* Same as covers() in earth_params.py. */
+ const cs={};
+ for(const part of ewParts(raw('pad_cover'))){const f=part.split(':').map(x=>x.trim()),nn=(f[0]||'').toUpperCase(),cc=(f[1]||'').toUpperCase();
+  let m=null;
+  if(f.length!==3)m=`'${part}' is not NAME:COVER:THK`;
+  else if(!nm.includes(nn))m=`'${part}': there is no pad ${nn}`;
+  else if(cs[nn])m=`'${part}': pad ${nn} is given twice`;
+  else if(!EARTH_COVERS.includes(cc))m=`'${part}': the cover is one of ${EARTH_COVERS.join(', ')}`;
+  else if(!EARTH_NUM.test(f[2])||Number(f[2])<0.5-eps||Number(f[2])>36+eps)m=`'${part}': the thickness is 0.5 to 36 in.`;
+  if(m){E.push(['pad_cover',`Final cover by pad: ${m}.`]);break}
+  cs[nn]=1}
  for(let i=0;i<ps.length;i++)for(let j=i+1;j<ps.length;j++){const a=ps[i],b=ps[j];
   if(Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x)>1e-6&&Math.min(a.y+a.l,b.y+b.l)-Math.max(a.y,b.y)>1e-6)
    E.push(['pads',`Pads: ${a.name} and ${b.name} overlap; make them meet edge to edge.`])}
@@ -4933,7 +4981,7 @@ const fields=()=>allFields().filter(f=>f.id&&(!f.show||f.show(S.v)));
 const val=f=>{const x=S.v[f.id];if(x!=null&&String(x).trim()!=='')return String(x).trim();return f.t==='sel'&&!f.req?f.o[0]:''};
 const fieldById=id=>allFields().find(f=>f.id===id);
 const sheets=()=>S.prod?P[S.prod].sheets(S.v):[];
-const adds=()=>(S.prod&&P[S.prod].adds)||[];
+const adds=()=>{if(!S.prod)return[];const a=P[S.prod].adds;return(typeof a==='function'?a(S.v):a)||[]};   /* a list, or a function of the answers */
 const flatBase=f=>f.base+(f.each?Math.max(0,Math.floor(+S.v[f.field]||0)-f.over)*f.each:0);
 const price=()=>{if(!S.prod)return 0;const f=FLAT[S.prod],n=sheets().filter(s=>s[2]).length;let p=(f?flatBase(f):P[S.prod].base+n*PER)+adds().reduce((t,a)=>t+a[1],0);const rush=/Rush/.test(S.v.tat||'');if(rush)p*=1.35;return f&&!rush?p:Math.round(p/50)*50};
 const money=n=>'$'+n.toLocaleString('en-US');
@@ -5297,7 +5345,7 @@ function drawPanel(){
  if(S.signed){
   h=`<div class="done-box"><h2>Scope signed</h2><p class="ordno">${S.signed.no}</p><p class="lede">Signed by ${esc(S.signed.name)}, ${esc(S.signed.title)} at ${esc(S.signed.co)} on ${esc(S.signed.when)}.</p><div class="nav" style="justify-content:center"><button class="btn" id="pdf">Download signed scope (PDF)</button><button class="btn ghost" id="copy">Copy scope text</button><button class="btn ghost" id="new">Start a new order</button></div><p class="hint" id="pdfmsg" role="status">${esc(pdfName())}: letter size, with your signature, ready to print.</p><p class="hint" id="cmsg"></p></div>${sendHTML()}${exportHTML()}<div style="height:18px"></div>${scopeHTML()}`;
  }else if(S.step===0){
-  h=`<h2>Pick a drawing set</h2><p class="lede">Each set is drafted by AI and checked by a designer before it reaches you. The sheet list follows your inputs. <a href="kits/index.html">See sample sheets from each kind of set</a>.</p><div class="prods">${Object.entries(P).map(([k,p])=>`<button class="prod ${S.prod===k?'on':''}" data-p="${k}"${ON_SITE.includes(k)?'':' hidden'} title="${esc(p.d)}"><b>${esc(p.name)}</b><span>${esc(p.d)}</span><i>From ${money(p.base+(p.adds||[]).reduce((t,a)=>t+a[1],0))}</i></button>`).join('')}</div>${howHTML()}${navHTML(0,1)}`;
+  h=`<h2>Pick a drawing set</h2><p class="lede">Each set is drafted by AI and checked by a designer before it reaches you. The sheet list follows your inputs. <a href="kits/index.html">See sample sheets from each kind of set</a>.</p><div class="prods">${Object.entries(P).map(([k,p])=>`<button class="prod ${S.prod===k?'on':''}" data-p="${k}"${ON_SITE.includes(k)?'':' hidden'} title="${esc(p.d)}"><b>${esc(p.name)}</b><span>${esc(p.d)}</span><i>From ${money((FLAT[k]?FLAT[k].base:p.base)+(Array.isArray(p.adds)?p.adds:[]).reduce((t,a)=>t+a[1],0))}</i></button>`).join('')}</div>${howHTML()}${navHTML(0,1)}`;
  }else if(S.step===1){
   h=`<h2>${esc(P[S.prod].name)}: inputs</h2><p class="lede">${esc(P[S.prod].d)}</p><p class="lede">These set the sheet list and the drafting routine's parameters. Fields marked <span class="req">*</span> are required.</p><div class="grid">${allFields().filter(f=>!f.show||f.show(S.v)).map(fieldHTML).join('')}<div class="f wide"><label for="i_notes">Notes for this order</label><textarea id="i_notes" data-k="notes">${esc(S.v.notes||'')}</textarea></div></div>${flagsHTML()}${navHTML(1,1)}`;
  }else if(S.step===2){

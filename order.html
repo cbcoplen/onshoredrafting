@@ -90,6 +90,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
 .exp pre .c{color:var(--mute)}
 canvas#sig{width:100%;height:150px;border:1px solid var(--line);border-radius:6px;background:#fff;touch-action:none;display:block}
 .chk{display:flex;gap:10px;align-items:flex-start;font-weight:400;font-size:15px}.chk input{width:22px;min-height:22px;margin-top:2px;flex:none}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}.exp.sent{border-color:var(--ok,#2e7d32)}
 .done-box{text-align:center;padding:20px 0}.done-box h2{font-size:40px}
 .ordno{font-family:"Barlow Condensed",sans-serif;font-size:28px;color:var(--red)}
 aside{position:sticky;top:16px}
@@ -213,7 +214,13 @@ const today=()=>{const d=new Date(),p=v=>String(v).padStart(2,'0');return `${d.g
 
 /* Flat prices by set, all sheets included. build_site.py fills this from its FLAT table; a set not in it is priced
    as base + PER a sheet. An entry with each is base for up to over units of field, plus each for every unit past it. */
-const FLAT={tower:{base:1500},sub:{base:2500,each:40,field:'lots',over:20,unit:'lots',one:'lot'},retail:{base:3000},clear:{base:600},earth:{base:1000},swppp:{base:1000}};
+const FLAT={tower:{base:1500},sub:{base:2500,each:40,field:'lots',over:20,unit:'lots',one:'lot'},retail:{base:3000},clear:{base:600},earth:{base:1000},swppp:{base:1000},meter:{base:2500}};
+/* The price a set's tile starts at: the flat price when it has one, with any add-on that always comes with it. */
+const fromPrice=(k,p)=>(FLAT[k]?FLAT[k].base:p.base)+(Array.isArray(p.adds)?p.adds:[]).reduce((t,a)=>t+a[1],0);
+/* CHANGES-92/93 (Chad, Dec 20): Sign sends the order itself. ORDER_API is the address of the order sender (order-api/,
+   a Cloudflare Worker); build_site.py --api fills it in. Blank = the page works as before: the client emails the order.
+   ORDER_MAX_BYTES caps the signed scope, the CSV and the client's files in one send; build_site.py sets it. */
+const ORDER_API='https://cnc-order-api.cbcoplen.workers.dev',ORDER_MAX_BYTES=4500000;
 /* ---- Every product after the tower: built from order-site-other-products.js by build_site.py ---- */
 const OTHER_PRODUCTS={
  lift:{name:'Lift station',d:'Duplex or triplex submersible station, wet well, valve vault, site',base:2800,
@@ -4684,7 +4691,7 @@ function clearErrors(){
    if(q.w<10-1e-9||q.l<10-1e-9)E.push(['piles',`Stockpiles: ${q.name} is less than 10 ft on a side.`]);
    else if(!(q.h>=2-1e-9&&q.h<=30+1e-9))E.push(['piles',`Stockpiles: ${q.name}: H is 2 to 30 ft.`]);
    else if(!clInSite(q,sw,sl))E.push(['piles',`Stockpiles: ${q.name} runs outside the site (${W} by ${L} ft).`]);
-   else if(Math.min(q.w,q.l)<=2*ss*q.h+1e-9)E.push(['piles',`Stockpiles: ${q.name}: a ${clG(q.h)} ft pile at ${clG(ss)}:1 needs more than ${clG(2*ss*q.h)} ft on each side of its base.`])}}
+   else if(Math.min(q.w,q.l)<=2*ss*q.h+1e-9)E.push(['piles',`Stockpiles: ${q.name}: a pile ${clG(q.h)} ft high at ${clG(ss)}:1 needs more than ${clG(2*ss*q.h)} ft on each side of its base.`])}}
  return E;
 }
 
@@ -4969,7 +4976,7 @@ function modelCSV(){
 
 Object.assign(P,OTHER_PRODUCTS);
 const productErrors=()=>[...towerErrors(),...liftErrors(),...meterErrors(),...subErrors(),...compErrors(),...lngErrors(),...swpppErrors(),...retailErrors(),...drainErrors(),...roadsErrors(),...dewaterErrors(),...oilyErrors(),...ductErrors(),...leveeErrors(),...soilmixErrors(),...fwallErrors(),...tankfErrors(),...bldgfErrors(),...fenceErrors(),...ugErrors(),...clearErrors(),...earthErrors(),...modelErrors()];
-const ON_SITE=['tower','sub','swppp','retail','clear','earth'];
+const ON_SITE=['tower','sub','swppp','retail','clear','earth','meter'];
 
 const PER=180,STEPS=['Set','Inputs','Uploads','Scope','Sign'];
 let S={step:0,prod:null,v:{},files:{},signed:null,ack:{}};
@@ -5194,26 +5201,65 @@ function exportHTML(){
  <details><summary>Show the file (${csv.split('\n').filter(l=>l&&!l.startsWith('#')).length} values set)</summary><pre id="csvtxt">${hl}</pre></details></div>`;
 }
 
-/* Signed order as an email the client sends. The page itself sends nothing. */
+/* The signed order: Sign sends it through the order sender (ORDER_API, CHANGES-92). With no sender set, or if the send
+   fails, the client emails it, as before. */
 const MAIL='cbcoplen@msn.com';
 /* Chad (Dec 17): what one price covers, said beside the price on the flat-priced sets and in their scope. */
 const EXTRA_ROUND=250,REVISIONS=`One round of revisions is included. Send your comments as one marked-up set and we'll make the fixes. A change to the job itself, like a new layout, a different lot or building, added sheets, or new survey or design inputs, is a change order, priced before we start. Each extra round of comments is a flat ${money(EXTRA_ROUND)}.`;
 /* The question link opens an email to MAIL; the address shows only in the client's mail program, not as page text. */
 const askHTML=()=>`<a class="ask" id="ask" href="mailto:${MAIL}?subject=${encodeURIComponent('Question before ordering'+(S.prod?': '+P[S.prod].name:''))}">Questions before you order?</a>`;
-function orderText(){
+function orderText(sent){
  const g=S.signed,m=scopeModel(),docs=m.docs;
+ const files=sent?['Attached: '+sent.names.join('; '),...(sent.left.length?['Too large to send with the order, the client emails them: '+sent.left.join('; ')]:[]),...(sent.pdf?[]:['The signed scope PDF could not be made in the client\'s browser. The scope is in the order values below.'])]
+  :['Files to attach: signed scope PDF'+(docs.length?'; '+docs.join('; '):'')];
  return [`Order ${g.no}`,`Signed by ${g.name}, ${g.co}, ${g.em} on ${g.when}`,`Fee: ${money(price())}`,...m.eor.map(([a,b])=>`${a}: ${b}`),'',
-  'Files to attach: signed scope PDF'+(docs.length?'; '+docs.join('; '):''),...(m.accepted.length?['','--- Checks the client accepted ---',...m.accepted]:[]),...(m.gaps.length?['','--- Left for the operators and the engineer to fill in ---',...m.gaps]:[]),'','--- Order values ---',
-  ...productCSV().split('\n').filter(l=>l&&!l.startsWith('#'))].join('\n');
+  ...files,...(m.accepted.length?['','--- Checks the client accepted ---',...m.accepted]:[]),...(m.gaps.length?['','--- Left for the operators and the engineer to fill in ---',...m.gaps]:[]),'','--- Order values (the CSV holds the same) ---',
+  ...productCSV().split('\n').filter(l=>l&&!l.startsWith('#')).map(l=>{const i=l.indexOf(',');return l.slice(0,i)+': '+l.slice(i+1)})].join('\n');
 }
 function mailHref(){
  const sub=`CNC order ${S.signed.no}: ${oneLine(S.v.site)}`,mk=b=>`mailto:${MAIL}?subject=${encodeURIComponent(sub)}&body=${encodeURIComponent(b.replace(/\n/g,'\r\n'))}`;
  const full=mk(orderText());
  return full.length<=1900?full:mk(`Order ${S.signed.no}\n\nThe order was copied when you tapped the button. Paste it here, then attach your files.\n`);
 }
-const sendHTML=()=>`<div class="exp"><h3>Send us your order</h3><p>Your order reaches us when you email it. Attach the signed scope PDF and your documents.</p>
+/* The files the client picked, kept in memory only (never saved with the order), and the send's state. */
+let FILES={},SEND=null,sending=false;
+const orderFiles=()=>S.prod?P[S.prod].up.flatMap(u=>(S.files[u[0]]||[]).length?(FILES[u[0]]||[]):[]):[];
+const b64=blob=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>no(r.error||new Error('read'));r.readAsDataURL(blob)});
+const mb=n=>(n/1e6).toFixed(n<1e7?1:0).replace(/\.0$/,'');
+const filesMail=left=>`mailto:${MAIL}?subject=${encodeURIComponent(`Files for CNC order ${S.signed.no}: ${oneLine(S.v.site)}`)}&body=${encodeURIComponent(`Order ${S.signed.no}\r\nFiles: ${left.join('; ')}\r\n`)}`;
+async function sendOrder(){
+ if(!ORDER_API||!S.signed||sending)return;
+ sending=true;SEND={state:'sending'};drawSend();
+ const g=S.signed,att=[],names=[],left=[];let pdf=true,room=ORDER_MAX_BYTES;
+ try{
+  try{const buf=scopePDF(await loadJsPdf());att.push({filename:pdfName(),content:await b64(new Blob([buf],{type:'application/pdf'}))});names.push(pdfName());room-=buf.byteLength}catch(e){pdf=false}
+  const csv=productCSV();att.push({filename:csvName(),content:await b64(new Blob([csv],{type:'text/csv'}))});names.push(csvName());room-=csv.length;
+  for(const f of orderFiles().slice().sort((a,b)=>a.size-b.size)){if(f.size<=room){att.push({filename:f.name,content:await b64(f)});names.push(f.name);room-=f.size}else left.push(f.name)}
+ }catch(e){sending=false;SEND={state:'failed',msg:'The page could not read one of your files.'};return drawSend()}
+ const sent={names,left,pdf},body=JSON.stringify({order_no:g.no,site:oneLine(S.v.site),name:g.name,company:g.co,email:g.em,
+  product:P[S.prod].name,fee:money(price()),text:orderText(sent),attachments:att,hp:g.hp||''});
+ const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),90000);
+ try{
+  /* text/plain keeps it a simple request (no preflight); the sender reads it as JSON */
+  const r=await fetch(ORDER_API,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body,signal:ctl.signal});
+  let j={};try{j=await r.json()}catch(x){}
+  SEND=r.ok&&j.ok?{state:'sent',...sent}:{state:'failed',msg:j.error?String(j.error):`The order service answered ${r.status}.`};
+ }catch(e){SEND={state:'failed',msg:e&&e.name==='AbortError'?'The order service took too long to answer.':'The page could not reach the order service.'}}
+ clearTimeout(tm);sending=false;drawSend();
+}
+const docCount=s=>{const n=s.names.length-(s.pdf?2:1);return n?` and ${n===1?'1 document':n+' documents'}`:''};
+function drawSend(){const el=$('#send');if(el)el.outerHTML=sendHTML()}
+const mailHTML=()=>`<div class="exp" id="send"><h3>Send us your order</h3><p>Your order reaches us when you email it. Attach the signed scope PDF and your documents.</p>
  <div class="nav"><a class="btn" id="mail" href="${esc(mailHref())}">Email this order</a><button class="btn ghost" id="cpord">Copy order</button></div><p class="hint" id="ordmsg" role="status">If no email opens, copy the order and send it to ${MAIL}.</p>
  <details><summary>Show the order</summary><pre id="ordtxt">${esc(orderText())}</pre></details></div>`;
+function sendHTML(){
+ if(!ORDER_API)return mailHTML();
+ const s=SEND||{state:'sending'},g=S.signed;
+ if(s.state==='sending')return `<div class="exp" id="send" role="status"><h3>Sending your order…</h3><p>Your signed scope, the order file and your documents are on their way to us. Keep this page open for a moment.</p></div>`;
+ if(s.state==='sent')return `<div class="exp sent" id="send" role="status"><h3>Order sent</h3><p>We have order ${esc(g.no)}, with ${s.pdf?'your signed scope, ':''}the order file${docCount(s)}. We'll reply to ${esc(g.em)}. There's nothing for you to email.</p>${s.left.length?`<p><b>Still to send:</b> ${esc(s.left.join(', '))} ${s.left.length>1?'were':'was'} too large to go with the order (${mb(ORDER_MAX_BYTES)} MB in all). <a href="${esc(filesMail(s.left))}" id="mailfiles">Email ${s.left.length>1?'them':'it'} to us</a> with your order number.</p>`:''}</div>`;
+ return `<div class="exp" id="send" role="alert"><h3>Your order hasn't reached us yet</h3><p>${esc(s.msg)} Your scope is signed. Try again, or email the order to us.</p>
+ <div class="nav"><button class="btn" id="resend">Try again</button><a class="btn ghost" id="mail" href="${esc(mailHref())}">Email this order</a><button class="btn ghost" id="cpord">Copy order</button></div><p class="hint" id="ordmsg" role="status">If no email opens, copy the order and send it to ${MAIL}.</p></div>`;
+}
 const copyOrder=()=>navigator.clipboard.writeText(orderText());
 
 /* How the set is made: said up front, the same words on the page, the scope and the PDF. */
@@ -5251,7 +5297,7 @@ function scopeModel(){
   method:HOW.map(([a,b])=>a+'. '+b),
   deliverables:[...sh.map(s=>s[0]+' '+s[1]),...adds().map(a=>a[0]+': '+a[2])],inputs,eor,
   docs:ups.map(u=>u[1]+': '+S.files[u[0]].join(', ')),
-  assumptions:['Client-provided survey and reports are accurate and current.','The client provides the engineer of record, who reviews, directs and seals the work.','Drawings follow the client\'s title block and CAD standards when provided; otherwise ours.',...(FLAT[S.prod]?[REVISIONS]:['One round of client comments is included. Each further round is a flat fee, agreed before that round starts.']),...(S.prod==='tower'&&/^Yes/.test(v.wall||'')?['The retaining wall is a layout, not over 4 ft from the bottom of the footing to the top. The engineer of record designs and seals the wall.']:[])],
+  assumptions:['Client-provided survey and reports are accurate and current.',...p.up.filter(u=>!(S.files[u[0]]||[]).length).map(u=>`Not provided: ${u[1]}. The set is drawn without it, and the engineer of record confirms anything it would have shown.`),'The client provides the engineer of record, who reviews, directs and seals the work.','Drawings follow the client\'s title block and CAD standards when provided; otherwise ours.',...(FLAT[S.prod]?[REVISIONS]:['One round of client comments is included. Each further round is a flat fee, agreed before that round starts.']),...(S.prod==='tower'&&/^Yes/.test(v.wall||'')?['The retaining wall is a layout, not over 4 ft from the bottom of the footing to the top. The engineer of record designs and seals the wall.']:[])],
   exclusions:['Engineering services and the engineering seal. Drawings are prepared for review and sealing by the client\'s engineer of record.','Structural, hydraulic or electrical calculations unless supplied by the engineer of record.','Field survey, geotechnical work and permitting.'],
   accepted:flagsAccepted(),flagnotes:flagsNotes(),gaps:typeof swpppGaps==='function'?swpppGaps():[],
   schedule:[['Turnaround',tat+' from signed scope and complete inputs'],...adds().map(a=>['Included in the fee: '+a[0],money(a[1])]),['Fee (lump sum)',money(price())]]};
@@ -5345,15 +5391,15 @@ function drawPanel(){
  if(S.signed){
   h=`<div class="done-box"><h2>Scope signed</h2><p class="ordno">${S.signed.no}</p><p class="lede">Signed by ${esc(S.signed.name)}, ${esc(S.signed.title)} at ${esc(S.signed.co)} on ${esc(S.signed.when)}.</p><div class="nav" style="justify-content:center"><button class="btn" id="pdf">Download signed scope (PDF)</button><button class="btn ghost" id="copy">Copy scope text</button><button class="btn ghost" id="new">Start a new order</button></div><p class="hint" id="pdfmsg" role="status">${esc(pdfName())}: letter size, with your signature, ready to print.</p><p class="hint" id="cmsg"></p></div>${sendHTML()}${exportHTML()}<div style="height:18px"></div>${scopeHTML()}`;
  }else if(S.step===0){
-  h=`<h2>Pick a drawing set</h2><p class="lede">Each set is drafted by AI and checked by a designer before it reaches you. The sheet list follows your inputs. <a href="kits/index.html">See sample sheets from each kind of set</a>.</p><div class="prods">${Object.entries(P).map(([k,p])=>`<button class="prod ${S.prod===k?'on':''}" data-p="${k}"${ON_SITE.includes(k)?'':' hidden'} title="${esc(p.d)}"><b>${esc(p.name)}</b><span>${esc(p.d)}</span><i>From ${money((FLAT[k]?FLAT[k].base:p.base)+(Array.isArray(p.adds)?p.adds:[]).reduce((t,a)=>t+a[1],0))}</i></button>`).join('')}</div>${howHTML()}${navHTML(0,1)}`;
+  h=`<h2>Pick a drawing set</h2><p class="lede">Each set is drafted by AI and checked by a designer before it reaches you. The sheet list follows your inputs. <a href="kits/index.html">See sample sheets from each kind of set</a>.</p><div class="prods">${Object.entries(P).map(([k,p])=>`<button class="prod ${S.prod===k?'on':''}" data-p="${k}"${ON_SITE.includes(k)?'':' hidden'} title="${esc(p.d)}" aria-label="${esc(p.name)}, from ${money(fromPrice(k,p))}" aria-describedby="pd_${k}"><b>${esc(p.name)}</b><span id="pd_${k}">${esc(p.d)}</span><i>From ${money(fromPrice(k,p))}</i></button>`).join('')}</div>${howHTML()}${navHTML(0,1)}`;
  }else if(S.step===1){
   h=`<h2>${esc(P[S.prod].name)}: inputs</h2><p class="lede">${esc(P[S.prod].d)}</p><p class="lede">These set the sheet list and the drafting routine's parameters. Fields marked <span class="req">*</span> are required.</p><div class="grid">${allFields().filter(f=>!f.show||f.show(S.v)).map(fieldHTML).join('')}<div class="f wide"><label for="i_notes">Notes for this order</label><textarea id="i_notes" data-k="notes">${esc(S.v.notes||'')}</textarea></div></div>${flagsHTML()}${navHTML(1,1)}`;
  }else if(S.step===2){
-  h=`<h2>Upload your documents</h2><p class="lede">Required items are marked <span class="req">*</span>. Anything we don't have becomes an assumption in the scope.</p>${P[S.prod].up.map(u=>{const f=S.files[u[0]]||[];return `<div class="up ${f.length?'ok':''}"><b>${esc(u[1])}${u[2]?' <span class="req">*</span>':''}</b><label class="pick" for="u_${u[0]}">${f.length?'Replace':'Choose files'}</label><input type="file" multiple id="u_${u[0]}" data-u="${u[0]}">${u[3]?`<small>${esc(u[3])}</small>`:''}${f.length?`<div class="files">${f.map(esc).join(' · ')}</div>`:''}</div>`}).join('')}<p class="hint">This page lists your files but doesn't send them. Attach them when you email your order.</p>${flagsHTML()}${navHTML(1,1)}`;
+  h=`<h2>Upload your documents</h2><p class="lede">Required items are marked <span class="req">*</span>. Anything we don't have becomes an assumption in the scope.</p>${P[S.prod].up.map(u=>{const f=S.files[u[0]]||[];return `<div class="up ${f.length?'ok':''}"><b>${esc(u[1])}${u[2]?' <span class="req">*</span>':''}</b><label class="pick" for="u_${u[0]}">${f.length?'Replace':'Choose files'}</label><input type="file" multiple id="u_${u[0]}" data-u="${u[0]}">${u[3]?`<small>${esc(u[3])}</small>`:''}${f.length?`<div class="files">${f.map(esc).join(' · ')}</div>`:''}</div>`}).join('')}<p class="hint">${ORDER_API?`Your files come to us with the order when you sign. If they add up to more than ${mb(ORDER_MAX_BYTES)} MB, the larger ones wait for you to email them.`:'This page lists your files but doesn\'t send them. Attach them when you email your order.'}</p>${flagsHTML()}${navHTML(1,1)}`;
  }else if(S.step===3){
   h=`<h2>Review the scope</h2><p class="lede">This is the document you'll sign. Go back to change any input and it updates.</p>${scopeHTML()}${exportHTML()}${navHTML(1,1,'Accept and sign')}`;
  }else{
-  h=`<h2>Sign the scope</h2><p class="lede">Your signature authorizes the work at the fee shown.</p><div class="grid"><div class="f"><label for="sn">Full name <span class="req">*</span></label><input id="sn" autocomplete="name"></div><div class="f"><label for="st">Title</label><input id="st"></div><div class="f"><label for="sc">Company <span class="req">*</span></label><input id="sc" autocomplete="organization"></div><div class="f"><label for="se">Email <span class="req">*</span></label><input id="se" type="email" autocomplete="email"></div><div class="f wide"><label>Signature <span class="req">*</span></label><canvas id="sig" aria-label="Signature pad"></canvas><button class="btn ghost" id="clr" style="align-self:flex-start;margin-top:6px">Clear signature</button></div><label class="chk f wide"><input type="checkbox" id="agree"> I've read the scope, including how the drawings are made and the exclusions, and authorize the work for ${money(price())}.</label></div>${navHTML(1,1,'Sign')}`;
+  h=`<h2>Sign the scope</h2><p class="lede">Your signature authorizes the work at the fee shown.${ORDER_API?' Signing sends the order to us.':''}</p><div class="grid"><div class="hp" aria-hidden="true"><label for="hp_web">Leave this empty</label><input id="hp_web" tabindex="-1" autocomplete="off"></div><div class="f"><label for="sn">Full name <span class="req">*</span></label><input id="sn" autocomplete="name"></div><div class="f"><label for="st">Title</label><input id="st"></div><div class="f"><label for="sc">Company <span class="req">*</span></label><input id="sc" autocomplete="organization"></div><div class="f"><label for="se">Email <span class="req">*</span></label><input id="se" type="email" autocomplete="email"></div><div class="f wide"><label>Signature <span class="req">*</span></label><canvas id="sig" aria-label="Signature pad"></canvas><button class="btn ghost" id="clr" style="align-self:flex-start;margin-top:6px">Clear signature</button></div><label class="chk f wide"><input type="checkbox" id="agree"> I've read the scope, including how the drawings are made and the exclusions, and authorize the work for ${money(price())}.</label></div>${navHTML(1,1,ORDER_API?'Sign and send order':'Sign')}`;
  }
  el.innerHTML=h;drawSteps();drawIdx();if(S.step===4&&!S.signed)initSig();save();
 }
@@ -5386,9 +5432,9 @@ function next(){
   if(!$('#agree').checked)return e.textContent='Check the box to accept the scope.';
   const d=new Date();
   let sig='';try{sig=$('#sig').toDataURL('image/png')}catch(x){}
-  S.signed={name:n,title:$('#st').value.trim()||'—',co,em,sig,when:today(),no:'CNC-'+d.getFullYear()+'-'+String(Math.floor(Math.random()*9000)+1000)};
+  S.signed={name:n,title:$('#st').value.trim()||'—',co,em,sig,hp:$('#hp_web')?.value||'',when:today(),no:'CNC-'+d.getFullYear()+'-'+String(Math.floor(Math.random()*9000)+1000)};
   try{localStorage.removeItem('cnc-order')}catch(x){}
-  return drawPanel();
+  SEND=null;drawPanel();sendOrder();return;
  }
  go(S.step+1);
 }
@@ -5407,7 +5453,8 @@ document.addEventListener('click',e=>{
  if(t.dataset.p){const k=t.dataset.p;if(S.prod!==k){const keep=new Set([...COMMON.map(f=>f.id),'notes']);S.v=Object.fromEntries(Object.entries(S.v).filter(([id])=>keep.has(id)));S.files={};S.prod=k}return go(1)}
  if(t.dataset.go!=null&&!t.disabled)return go(+t.dataset.go);
  if(t.id==='next')return next();
- if(t.id==='new'){S={step:0,prod:null,v:{},files:{},signed:null,ack:{}};return drawPanel()}
+ if(t.id==='new'){S={step:0,prod:null,v:{},files:{},signed:null,ack:{}};FILES={};SEND=null;return drawPanel()}
+ if(t.id==='resend')return sendOrder();
  if(t.id==='dlcsv')return saveCSV();
  if(t.id==='pdf')return savePDF();
  if(t.id==='cpord'){const no=()=>$('#ordmsg').textContent='Copy was blocked here. Open "Show the order" and select the text.';try{copyOrder().then(()=>$('#ordmsg').textContent=`Order copied. Paste it into an email to ${MAIL}.`,no)}catch(x){no()}return}
@@ -5420,7 +5467,7 @@ const shownIds=()=>S.prod?allFields().filter(f=>f.id&&(!f.show||f.show(S.v))).ma
 document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){const was=shownIds();S.v[k]=e.target.value;e.target.classList.remove('bad');
  if(k==='cmp'||shownIds()!==was){drawPanel();save();document.getElementById('i_'+k)?.focus();return}drawIdx();drawFlags();drawSteps();save()}});
 document.addEventListener('change',e=>{const a=e.target.dataset.ack;if(a){const f=productFlags().find(x=>x.k===a);S.ack=S.ack||{};if(e.target.checked&&f)S.ack[a]=f.msg;else delete S.ack[a];drawSteps();save();const er=$('#err');if(er&&!flagsPending().length)er.textContent='';return}
- const u=e.target.dataset.u;if(u){S.files[u]=[...e.target.files].map(f=>f.name);drawPanel()}});
+ const u=e.target.dataset.u;if(u){FILES[u]=[...e.target.files];S.files[u]=FILES[u].map(f=>f.name);drawPanel()}});
 drawPanel();
 }
 </script>

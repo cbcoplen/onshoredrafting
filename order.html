@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CNC Drawing Orders</title>
-<meta name="claude:search" content="Order form for civil site drawing sets (telecom tower sites, subdivision grading and drainage, retail pad sites, and early works: clearing and grubbing, grading and earthwork, and Texas SWPPPs), drafted by AI and checked by a designer before delivery. Pick the set, enter the site inputs, add documents, review the scope with its live sheet index and fixed fee, sign it, then email the order or download the scope PDF and parameter CSV.">
+<meta name="claude:search" content="Order form for civil site drawing sets (telecom tower sites, subdivision grading and drainage, retail pad sites, and early works: clearing and grubbing, grading and earthwork, Texas SWPPPs, gas meter stations, and pipelines with their crossings), drafted by AI and checked by a designer before delivery. Pick the set, enter the site inputs, add documents, review the scope with its live sheet index and fixed fee, sign it, then email the order or download the scope PDF and parameter CSV.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -143,7 +143,7 @@ const COMMON=[
  {id:'crs',l:'Coordinate system',t:'sel',o:TX_ZONES,req:1},
  {id:'project_no',l:'Your project number',t:'text',h:'Optional. Goes in the title block'},
  {id:'fmt',l:'Deliverable format',t:'sel',o:['DWG + PDF','PDF only']},
- {id:'tat',l:'Turnaround',t:'sel',o:['Standard (10 business days)','Rush (5 business days, +35%)'],h:'Rush puts your order at the front of the line.'},
+ {id:'tat',l:'Turnaround',t:'sel',o:['Standard (7 business days)','Rush (2 business days, +35%)'],h:'Rush puts your order at the front of the line.'},
 ];
 const isCustom=v=>/^Custom/.test(v.cmp||'');
 const P={
@@ -213,8 +213,8 @@ const oneLine=s=>String(s??'').replace(/[\r\n]+/g,'; ').replace(/\s+/g,' ').trim
 const today=()=>{const d=new Date(),p=v=>String(v).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`};
 
 /* Flat prices by set, all sheets included. build_site.py fills this from its FLAT table; a set not in it is priced
-   as base + PER a sheet. An entry with each is base for up to over units of field, plus each for every unit past it. */
-const FLAT={tower:{base:1500},sub:{base:2500,each:40,field:'lots',over:20,unit:'lots',one:'lot'},retail:{base:3000},clear:{base:600},earth:{base:1000},swppp:{base:1000},meter:{base:2500}};
+   as base + PER a sheet. An entry with each is base for up to over units of field (or of calc(answers), a page function), plus each for every unit past it. */
+const FLAT={tower:{base:1500},sub:{base:2500,each:40,field:'lots',over:20,unit:'lots',one:'lot'},retail:{base:3000},clear:{base:600},earth:{base:1000},swppp:{base:1000},meter:{base:2500},pline:{base:1500,each:300,calc:plineMiles,over:2,unit:'miles',one:'mile'}};
 /* The price a set's tile starts at: the flat price when it has one, with any add-on that always comes with it. */
 const fromPrice=(k,p)=>(FLAT[k]?FLAT[k].base:p.base)+(Array.isArray(p.adds)?p.adds:[]).reduce((t,a)=>t+a[1],0);
 /* CHANGES-92/93 (Chad, Dec 20): Sign sends the order itself. ORDER_API is the address of the order sender (order-api/,
@@ -1166,6 +1166,74 @@ const OTHER_PRODUCTS={
    ['plot','Overall plot plan',0,'So we can check where each set sits on the model\'s grid']],
   sheets:v=>[['T-1','Title sheet & vicinity map',1],['G-1','General notes & legend',1],['MD-1','3D model key plan',1],
    ['MD-2','3D model object schedule',1]]},
+ pline:{name:'Pipeline & crossings',d:'A first layout of a buried steel gas or liquid pipeline with all its crossings: the title sheet, the general notes, a key plan of the whole line, plan and profile sheets about a mile each on the USGS topo, a detail sheet for every two bores or HDDs, the typical details (with buoyancy control and aerial crossings when the line needs them) and the tables. The route survey, the crossing surveys and permits, the HDD engineer and the engineer of record govern.',base:1500,
+  f:[{t:'sec',l:'Pipe',h:'From the engineer of record. Leave blank what is not known yet: the sheets then say CONFIRM there.'},
+   {id:'product',l:'What the line carries',t:'sel',o:['Natural gas (49 CFR 192)','Hazardous liquid or CO2 (49 CFR 195)']},
+   {id:'fluid',l:'Product name for the line markers',t:'text',h:'For example NATURAL GAS or CRUDE OIL. Blank = GAS or PETROLEUM'},
+   {id:'loc_class',l:'Class location (49 CFR 192.5)',t:'sel',o:['Class 1','Class 2','Class 3','Class 4'],show:v=>!/^Hazardous/.test(v.product||'')},
+   {id:'od',l:'Pipe outside diameter (in.)',t:'num',req:1,h:'2.375 to 48, for example 12.75 for a 12 in. line'},
+   {id:'wt',l:'Wall thickness (in.)',t:'num',req:1,h:'0.083 to 1.5'},
+   {id:'grade',l:'Pipe grade',t:'text',h:'For example API 5L X52. Blank = CONFIRM'},
+   {id:'maop',l:'MAOP (psig)',t:'num',h:'0 to 3,000. Blank = CONFIRM'},
+   {id:'coat',l:'Coating',t:'sel',o:['FBE with ARO on bores and HDDs','FBE','Three-layer polyethylene']},
+   {id:'operator',l:'Operator name for the line markers',t:'text',h:'Blank = a blank on the sheets to fill in'},
+   {id:'op_phone',l:'Operator 24-hour phone for the line markers',t:'text',h:'Blank = a blank on the sheets'},
+   {t:'sec',l:'The line',h:'Send the route as a file on the next step. If you have the points of intersection (PIs), give them here; if not, give the length and we take the PIs off your route file.'},
+   {id:'pis',l:'Points of intersection',t:'text',h:'Optional. X:Y in feet, separated by ;, in station order, state plane or local. 2 to 54 points, line 500 to 100,000 ft. For example 10000:20000; 22000:21500; 31000:28000'},
+   {id:'line_mi',l:'Line length (miles)',t:'num',req:1,show:v=>!String(v.pis??'').trim(),h:'0.1 to 18.9. It sets the price and the number of plan and profile sheets'},
+   {id:'sta0',l:'Station at the first point (ft)',t:'num',h:'Blank = 0+00'},
+   {id:'sta_int',l:'Control station spacing (ft)',t:'num',h:'25 to 1,000, for the profile and the tables. Blank = 100'},
+   {id:'state',l:'State',t:'sel',o:['Texas','Louisiana','Another state'],h:'For the road crossing rules in the notes'},
+   {id:'row_w',l:'Permanent easement width (ft)',t:'num',h:'10 to 200, centered on the pipe. Blank = 50'},
+   {id:'tws',l:'Temporary workspace beside the easement (ft)',t:'num',h:'0 to 150. Blank = 25'},
+   {t:'sec',l:'Ground along the line',h:'Optional. Without it the profile is drawn level at the ground elevation below, and the surveyor confirms it.'},
+   {id:'gs_z',l:'Ground elevation (ft)',t:'num',min:'',h:'-100 to 10,000. Blank = 10'},
+   {id:'ground',l:'Ground profile',t:'text',h:'STA:Z separated by ;, stations going up, from the first station to the last. For example 0:142; 2000:139; 4000:136.5'},
+   {id:'eg_src',l:'Survey file or Civil 3D surface',t:'text',h:'The name of a points CSV or LandXML file you will send, or C3D: and the name of a surface in your drawing. It takes the place of the ground profile'},
+   {id:'eg_e0',l:'Survey easting of the PIs\' 0,0 (ft)',t:'num',min:'',h:'With the survey file. Blank = 0'},
+   {id:'eg_n0',l:'Survey northing of the PIs\' 0,0 (ft)',t:'num',min:'',h:'With the survey file. Blank = 0'},
+   {t:'sec',l:'Cover and crossings',h:'Blank takes the CNC default. The engineer of record and the road, rail and pipeline owners confirm them.'},
+   {id:'cover',l:'Cover in the open line (ft)',t:'num',h:'2 to 10, at least the code\'s least cover. Blank = 3'},
+   {id:'cov_road',l:'Cover under road ditches (ft)',t:'num',h:'3 to 15. Blank = 5 in Texas, 3 elsewhere'},
+   {id:'cov_rr',l:'Cover under railroad ditches (ft)',t:'num',h:'3 to 20. Blank = 5.5'},
+   {id:'cov_water',l:'Cover under water bottoms (ft)',t:'num',h:'2 to 20. Blank = 4'},
+   {id:'clr',l:'Clear distance under foreign lines (ft)',t:'num',h:'1 to 5. Blank = 2'},
+   {id:'case_road',l:'Bored road crossings',t:'sel',o:['Uncased (heavier wall or coating by the engineer)','In a steel casing']},
+   {id:'case_rr',l:'Bored railroad crossings',t:'sel',o:['In a steel casing','Uncased']},
+   {id:'case_wt',l:'Casing wall thickness (in.)',t:'num',h:'0.188 to 1.0. Blank = 0.375'},
+   {id:'xings',l:'Crossings',t:'text',h:'Optional, or send a crossing list. Up to 54, separated by ; as NAME:STA:KIND:METHOD:WIDTH:LOW:ANG. KIND ROAD, RR, WATER, PIPE, UTIL or DRIVE; METHOD OPEN, BORE, HDD or AERIAL (water only). WIDTH is the right of way or bank to bank, ft; LOW and ANG may be blank. For example FM 2920:3150:ROAD:BORE:100; CYPRESS CREEK:29800:WATER:HDD:140'},
+   {id:'aer_clr',l:'Aerial crossing: clear height over the higher bank (ft)',t:'num',h:'1 to 50. Blank = 3'},
+   {id:'aer_sp',l:'Aerial crossing: support spacing (ft)',t:'num',h:'0 to 200. Blank = supports at the banks only'},
+   {id:'trans',l:'Transition length into a crossing, each side (ft)',t:'num',h:'10 to 500. Blank = 50'},
+   {t:'sec',l:'HDDs, bores and markers',h:'Optional. Blank takes the CNC default; the HDD engineer and the contractor confirm them.'},
+   {id:'hdd_in',l:'HDD entry angle (deg)',t:'num',h:'6 to 20. Blank = 10'},
+   {id:'hdd_out',l:'HDD exit angle (deg)',t:'num',h:'6 to 20. Blank = 8'},
+   {id:'hdd_r',l:'HDD design radius (ft)',t:'num',h:'200 to 10,000. Blank = 100 ft for each inch of pipe size'},
+   {id:'hdd_cov',l:'HDD depth under the low point (ft)',t:'num',h:'5 to 100. Blank = 20'},
+   {id:'hdd_buf',l:'Level drill path past each edge (ft)',t:'num',h:'0 to 500. Blank = 50'},
+   {id:'hdd_tmin',l:'Least straight drill path at entry and exit (ft)',t:'num',h:'0 to 500. Blank = 50'},
+   {id:'pit_l',l:'Bore pit length (ft)',t:'num',h:'10 to 100. Blank = 40'},
+   {id:'rec_l',l:'Receiving pit length (ft)',t:'num',h:'5 to 60. Blank = 15'},
+   {id:'mk_sp',l:'Line marker spacing (ft)',t:'num',h:'0 to 5,280. 0 = markers at road, rail and water crossings only. Blank = 1,000'},
+   {id:'pp_len',l:'Line on one plan and profile sheet (ft)',t:'num',h:'1,000 to 6,000. Blank = 5,000'},
+   {t:'sec',l:'Where the line is',h:'Optional. Puts a USGS vicinity map on the title sheet. Decimal degrees near the middle of the line.'},
+   {id:'site_lat',l:'Latitude',t:'num',min:'',h:'For example 30.05'},
+   {id:'site_lon',l:'Longitude',t:'num',min:'',h:'Negative in the United States, for example -95.75'},
+   {t:'sec',l:'Your engineer of record',h:'Optional. The engineer on your team who reviews, directs and seals the set, so we know who to ask for input.'},
+   {id:'eor_name',l:'Engineer name',t:'text',eor:1},
+   {id:'eor_firm',l:'Engineering firm',t:'text',eor:1},
+   {id:'eor_email',l:'Engineer email',t:'text',eor:1}],
+  up:[['route','Route',1,'The line as KMZ, KML, shapefile, DWG or PDF: the alignment we draw from'],
+   ['survey','Route survey',0,'The ground along the line as a points file (CSV) or LandXML, and the survey drawing'],
+   ['xlist','Crossing list or permits',0,'The roads, railroads, water and foreign lines the route crosses, with any permit drawings'],
+   ['geo','Geotechnical or HDD report',0,'For the HDD and bore depths']],
+  sheets:v=>{const n=plinePP(v),d=plineDrills(v),m=Math.ceil(d/2),x=plineXings(v),out=[['T-1','Title sheet & vicinity map',1],['G-1','General notes & legend',1],['PL-1','Pipeline key plan',1]];
+   for(let k=1;k<=n;k++)out.push([`PL-${k+1}`,`Plan & profile ${k} of ${n}`,1]);
+   for(let k=1;k<=m;k++)out.push([`PX-${k}`,`Crossing details ${k} of ${m}`,1]);
+   out.push(['PD-1','Typical details',1]);
+   if(x.some(c=>c.kind==='WATER'&&(c.method==='OPEN'||c.method==='BORE')))out.push(['PD-2','Buoyancy control',1]);
+   if(x.some(c=>c.method==='AERIAL'))out.push(['PD-3','Aerial crossing',1]);
+   out.push(['PT-1','Pipeline tables',1]);return out}},
 };
 
 /* ---------------------------------------------------------------- Lift station export
@@ -1346,7 +1414,7 @@ function liftCSV(){
  if(acc.length||nts.length){L.push('','# --- Order page checks ---');for(const x of acc)L.push('# '+oneLine(x));for(const x of nts)L.push('# Note: '+oneLine(x))}
  return L.join('\n')+'\n';
 }
-const productCSV=()=>({tower:towerCSV,lift:liftCSV,meter:meterCSV,sub:subCSV,comp:compCSV,lng:lngCSV,swppp:swpppCSV,retail:retailCSV,drain:drainCSV,roads:roadsCSV,dewater:dewaterCSV,oily:oilyCSV,duct:ductCSV,levee:leveeCSV,soilmix:soilmixCSV,fwall:fwallCSV,tankf:tankfCSV,bldgf:bldgfCSV,fence:fenceCSV,ug:ugCSV,clear:clearCSV,earth:earthCSV,model:modelCSV}[S.prod]||towerCSV)();
+const productCSV=()=>({tower:towerCSV,lift:liftCSV,meter:meterCSV,sub:subCSV,comp:compCSV,lng:lngCSV,swppp:swpppCSV,retail:retailCSV,drain:drainCSV,roads:roadsCSV,dewater:dewaterCSV,oily:oilyCSV,duct:ductCSV,levee:leveeCSV,soilmix:soilmixCSV,fwall:fwallCSV,tankf:tankfCSV,bldgf:bldgfCSV,fence:fenceCSV,ug:ugCSV,clear:clearCSV,earth:earthCSV,model:modelCSV,pline:plineCSV}[S.prod]||towerCSV)();
 
 /* ---------------------------------------------------------------- Gas meter station export
    Uses the page's S, val(), fieldById(), oneLine(), today() and CODES (crs, fmt, tat). */
@@ -4974,9 +5042,211 @@ function modelCSV(){
  return L.join('\n')+'\n';
 }
 
+/* ---------------------------------------------------------------- Pipeline and crossings export (CHANGES-123)
+   Uses the page's S, val(), fieldById(), oneLine(), today() and CODES (crs, fmt, tat). Same checks as
+   pline_params.py crosscheck(), so a file with the PIs given loads in CNC-PLINE. Two checks stay with the drafter:
+   whether each bore, HDD and aerial crossing fits between the line's ends and its neighbours (pline_calc.py
+   extent_errors, which needs the ground and the drill geometry), and, when the client gives no PIs, the PIs
+   themselves: the drafter takes them off the route file and fills in pis before CNC-PLINE runs.
+   Price (Chad, Dec 30): $1,500 for up to 2 miles, plus $300 for each mile after 2 (build_site.py FLAT, calc:plineMiles). */
+/* BEGIN-GENERATED-SPEC PLINE */
+const PLINE_SPEC=[
+ ["site_name", "A", "site", "text", null, "blank", true],
+ ["site_loc", "A", "loc", "text", null, "blank", true],
+ ["crs", "A", "crs", "code", ["TX4201", "TX4202", "TX4203", "TX4204", "TX4205", "LA1701", "LA1702", "OTHER"], "blank", true],
+ ["deliverable", "A", "fmt", "code", ["DWG_PDF", "PDF"], "DWG_PDF", false],
+ ["turnaround", "A", "tat", "code", ["STD", "RUSH"], "STD", false],
+ ["order_no", "A", "#no", "text", null, "CNC-0000-0000", false],
+ ["client", "A", "#co", "text", null, "TBD", false],
+ ["project_no", "A", "project_no", "text", null, "blank", false],
+ ["issue_date", "A", "#when", "text", null, "blank", false],
+ ["issue_desc", "A", null, "text", null, "ISSUED FOR REVIEW", false],
+ ["rev", "A", null, "text", null, "A", false],
+ ["drawn_by", "A", null, "text", null, "CNC", false],
+ ["sheet_size", "A", null, "code", ["ANSI_D", "ARCH_D"], "ANSI_D", false],
+ ["notes", "A", "notes", "text", null, "blank", false],
+ ["site_lat", "A", "site_lat", "num", [17, 72], "blank", false],
+ ["site_lon", "A", "site_lon", "num", [-180, -64], "blank", false],
+ ["product", "B", "product", "code", ["GAS", "LIQUID"], "GAS", false],
+ ["fluid", "B", "fluid", "text", null, "blank", false],
+ ["loc_class", "B", "loc_class", "int", [1, 4], "1", false],
+ ["od", "B", "od", "num", [2.375, 48], "blank", true],
+ ["wt", "B", "wt", "num", [0.083, 1.5], "blank", true],
+ ["grade", "B", "grade", "text", null, "blank", false],
+ ["maop", "B", "maop", "num", [0, 3000], "blank", false],
+ ["coat", "B", "coat", "code", ["FBE", "FBE_ARO", "3LPE"], "FBE_ARO", false],
+ ["operator", "B", "operator", "text", null, "blank", false],
+ ["op_phone", "B", "op_phone", "text", null, "blank", false],
+ ["state", "C", "state", "code", ["TX", "LA", "OTHER"], "TX", false],
+ ["north_rot", "C", null, "num", [-180, 180], "0", false],
+ ["pis", "C", "pis", "text", null, "blank", true],
+ ["sta0", "C", "sta0", "num", [0, 1000000], "0", false],
+ ["gs_z", "C", "gs_z", "num", [-100, 10000], "10", false],
+ ["ground", "C", "ground", "text", null, "blank", false],
+ ["eg_src", "C", "eg_src", "text", null, "blank", false],
+ ["eg_e0", "C", "eg_e0", "num", [-100000000.0, 100000000.0], "0", false],
+ ["eg_n0", "C", "eg_n0", "num", [-100000000.0, 100000000.0], "0", false],
+ ["sta_int", "C", "sta_int", "num", [25, 1000], "100", false],
+ ["row_w", "C", "row_w", "num", [10, 200], "50", false],
+ ["tws", "C", "tws", "num", [0, 150], "25", false],
+ ["cover", "D", "cover", "num", [2, 10], "3", false],
+ ["cov_road", "D", "cov_road", "num", [2, 15], "blank", false],
+ ["cov_rr", "D", "cov_rr", "num", [2, 20], "5.5", false],
+ ["cov_water", "D", "cov_water", "num", [2, 20], "4", false],
+ ["clr", "D", "clr", "num", [1, 5], "2", false],
+ ["trans", "D", "trans", "num", [10, 500], "50", false],
+ ["aer_clr", "D", "aer_clr", "num", [1, 50], "3", false],
+ ["aer_sp", "D", "aer_sp", "num", [0, 200], "0", false],
+ ["case_road", "D", "case_road", "code", ["Y", "N"], "N", false],
+ ["case_rr", "D", "case_rr", "code", ["Y", "N"], "Y", false],
+ ["case_wt", "D", "case_wt", "num", [0.188, 1.0], "0.375", false],
+ ["xings", "D", "xings", "text", null, "blank", false],
+ ["hdd_in", "E", "hdd_in", "num", [6, 20], "10", false],
+ ["hdd_out", "E", "hdd_out", "num", [6, 20], "8", false],
+ ["hdd_r", "E", "hdd_r", "num", [200, 10000], "blank", false],
+ ["hdd_cov", "E", "hdd_cov", "num", [5, 100], "20", false],
+ ["hdd_buf", "E", "hdd_buf", "num", [0, 500], "50", false],
+ ["hdd_tmin", "E", "hdd_tmin", "num", [0, 500], "50", false],
+ ["pit_l", "F", "pit_l", "num", [10, 100], "40", false],
+ ["rec_l", "F", "rec_l", "num", [5, 60], "15", false],
+ ["mk_sp", "F", "mk_sp", "num", [0, 5280], "1000", false],
+ ["pp_len", "F", "pp_len", "num", [1000, 6000], "5000", false],
+ ["topo", "F", null, "code", ["YES", "NO"], "YES", false]];
+const PLINE_GROUPS={"A": "Project and title block", "B": "Pipe and code", "C": "Line and ground", "D": "Cover and crossings", "E": "HDD", "F": "Bores, markers and sheets"};
+/* END-GENERATED-SPEC PLINE */
+
+const PLINE_SEL={product:['GAS','LIQUID'],loc_class:['1','2','3','4'],coat:['FBE_ARO','FBE','3LPE'],state:['TX','LA','OTHER'],
+ case_road:['N','Y'],case_rr:['Y','N']};
+const PLINE_KINDS={ROAD:'road',RR:'railroad',WATER:'water crossing',PIPE:'foreign pipeline',UTIL:'buried utility',DRIVE:'driveway'};
+const PLINE_OK={ROAD:['OPEN','BORE','HDD'],RR:['BORE','HDD'],WATER:['OPEN','BORE','HDD','AERIAL'],PIPE:['OPEN'],UTIL:['OPEN'],DRIVE:['OPEN','BORE']};
+const PLINE_WIDE=['ROAD','RR','WATER','DRIVE'],PLINE_MAX={pis:54,ground:1000,xings:54,drills:20,pp:20};
+const PL_NUM=/^-?(\d+\.?\d*|\.\d+)$/,PL_NAME=/^[A-Z0-9][A-Z0-9 -]{0,15}$/,PL_SHEET=/^(?:[A-Z]|P[LXDT])-\d{1,2}(?![\d-])/;
+const plCeil=x=>Math.abs(x-Math.round(x))<=1e-9?Math.round(x):Math.ceil(x);
+const plParts=s=>String(s??'').split(';').map(q=>q.trim()).filter(Boolean);
+function plPairs(s,what){const out=[];
+ for(const part of plParts(s)){const f=part.split(':').map(x=>x.trim());
+  if(f.length!==2||!f.every(x=>PL_NUM.test(x)))return `'${part}' is not ${what} (two numbers)`;out.push([+f[0],+f[1]])}
+ return out}
+function plPis(s){const o=plPairs(s,'X:Y');if(typeof o==='string')return o;
+ if(o.length<2)return'give two points at least';if(o.length>PLINE_MAX.pis)return`${o.length} points: ${PLINE_MAX.pis} at most`;return o}
+function plGround(s){const o=plPairs(s,'STA:Z');if(typeof o==='string')return o;
+ if(o.length>PLINE_MAX.ground)return`${o.length} ground points: ${PLINE_MAX.ground} at most`;
+ for(let i=1;i<o.length;i++)if(o[i][0]<=o[i-1][0])return`the ground stations go up one after another (${o[i-1][0]} then ${o[i][0]})`;return o}
+function plXings(s){const out=[];
+ for(const part of plParts(s)){const f=part.split(':').map(x=>x.trim());
+  if(f.length<4||f.length>7)return`'${part}' is not NAME:STA:KIND:METHOD (and :WIDTH, :LOW and :ANG)`;
+  const name=f[0].toUpperCase();
+  if(!PL_NAME.test(name))return`'${f[0]}': a crossing name is 1 to 16 letters, digits, spaces or hyphens`;
+  if(name.split(' ').some(w=>PL_SHEET.test(w)))return`'${f[0]}': a word in the name reads as a sheet number (like G-1); write IH 10 for I-10, or name it another way`;
+  if(!PL_NUM.test(f[1]))return`'${part}': STA is a number`;
+  const kind=f[2].toUpperCase(),meth=f[3].toUpperCase();
+  if(!PLINE_KINDS[kind])return`'${part}': KIND is ROAD, RR (railroad), WATER, PIPE (foreign pipeline), UTIL (buried utility) or DRIVE (driveway)`;
+  if(!['OPEN','BORE','HDD','AERIAL'].includes(meth))return`'${part}': METHOD is OPEN (open cut), BORE (bore and jack), HDD or AERIAL (above ground, over water)`;
+  if(!PLINE_OK[kind].includes(meth))return`'${part}': a ${PLINE_KINDS[kind]} crossing is ${PLINE_OK[kind].join(' or ')}`;
+  const wid=f.length>=5?f[4]:'',low=f.length>=6?f[5]:'',ang=f.length===7?f[6]:'';
+  if([wid,low,ang].some(x=>x&&!PL_NUM.test(x)))return`'${part}': WIDTH, LOW and ANG are numbers`;
+  if(PLINE_WIDE.includes(kind)&&!wid)return`'${part}': a ${PLINE_KINDS[kind]} needs its WIDTH, ft`;
+  if(wid&&!(+wid>=0&&+wid<=2000))return`'${part}': WIDTH is 0 to 2,000 ft`;
+  if(PLINE_WIDE.includes(kind)&&+wid<10)return`'${part}': a ${PLINE_KINDS[kind]} is 10 ft wide at least`;
+  if(ang&&!(+ang>=30&&+ang<=90))return`'${part}': ANG is 30 to 90 degrees`;
+  out.push({name,sta:+f[1],kind,method:meth,width:wid?+wid:0,ang:ang?+ang:90})}
+ if(out.length>PLINE_MAX.xings)return`${out.length} crossings: ${PLINE_MAX.xings} at most`;
+ const nd=out.filter(x=>x.method==='BORE'||x.method==='HDD').length;
+ if(nd>PLINE_MAX.drills)return`${nd} bores and HDDs: ${PLINE_MAX.drills} at most`;
+ return out}
+const plLegs=ps=>ps.slice(1).map((p,i)=>[ps[i],p,Math.hypot(p[0]-ps[i][0],p[1]-ps[i][1])]);
+function plCross(a,b,c,d){const o=(p,q,r)=>(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);
+ return o(c,d,a)*o(c,d,b)< -1e-9&&o(a,b,c)*o(a,b,d)< -1e-9}
+const plSta=s=>{s=Math.round(s*10)/10;const neg=s<0;s=Math.abs(s);let h=Math.floor(s/100),r=s-100*h;
+ let rt=Math.abs(r-Math.round(r))<1e-6?String(Math.round(r)).padStart(2,'0'):r.toFixed(1).padStart(4,'0');
+ if(rt.startsWith('100')){h++;rt='00'}return(neg?'-':'')+`${h}+${rt}`};
+/* The line length, ft: from the PIs when they are given and read, else from the miles the client gave (null if neither). */
+function plineFeet(v){const s=String(v.pis??'').trim();
+ if(s){const p=plPis(s);return typeof p==='string'?null:plLegs(p).reduce((t,l)=>t+l[2],0)}
+ const m=String(v.line_mi??'').trim();return m!==''&&isFinite(+m)&&+m>0?+m*5280:null}
+/* Miles the price counts (Chad, Dec 30: $300 a mile past 2): the length to the tenth of a mile, then each started mile. */
+function plineMiles(v){const ft=plineFeet(v);if(ft==null)return 0;return plCeil(Math.round(ft/5280*10)/10)}
+function plinePP(v){const ft=plineFeet(v),pp=String(v.pp_len??'').trim()===''?5000:+v.pp_len;
+ if(ft==null||!(pp>=1000&&pp<=6000))return 1;return Math.min(PLINE_MAX.pp,Math.max(1,plCeil(ft/pp)))}
+function plineXings(v){const x=plXings(v.xings);return typeof x==='string'?[]:x}
+function plineDrills(v){return plineXings(v).filter(x=>x.method==='BORE'||x.method==='HDD').length}
+
+function plineErrors(){
+ if(S.prod!=='pline')return[];
+ const E=[],n=id=>{const f=fieldById(id);const s=f&&(!f.show||f.show(S.v))?val(f):'';return s===''?null:Number(s)};
+ const code=id=>{const f=fieldById(id);return f&&(!f.show||f.show(S.v))?PLINE_SEL[id][f.o.indexOf(val(f))]:undefined};
+ const raw=id=>String(S.v[id]??'').trim();
+ for(const [k,,from,t,al] of PLINE_SPEC){
+  if((t!=='num'&&t!=='int')||!from||!al||PLINE_SEL[from])continue;
+  const f=fieldById(from),x=n(from),name=(f&&f.l||k).replace(/ \(.*\)$/,'');
+  if(x!=null&&(!isFinite(x)||x<al[0]||x>al[1]))
+   E.push([from,`${name} must be ${al[0].toLocaleString('en-US')} to ${al[1].toLocaleString('en-US')}.`]);
+  else if(x!=null&&t==='int'&&!Number.isInteger(x))E.push([from,`${name} must be a whole number.`]);
+ }
+ const mi=n('line_mi');
+ if(mi!=null&&!(mi>=0.1&&mi<=18.9))E.push(['line_mi','Line length must be 0.1 to 18.9 miles. For a longer line, split it into two orders.']);
+ const od=n('od'),wt=n('wt');
+ if(od!=null&&wt!=null&&wt*2>=od-1e-9)E.push(['wt',`A ${wt} in. wall is too thick for a ${od} in. pipe.`]);
+ const prod=code('product')||'GAS',lc=+(code('loc_class')||'1'),cov=n('cover')??3;
+ const cm=prod==='GAS'&&lc>1?3:2.5;
+ if(cov<cm-1e-9)E.push(['cover',`Cover must be at least ${cm} ft, the code's least cover for this line (49 CFR ${prod==='GAS'?'192.327(a)':'195.248(a)'}).`]);
+ const cr=n('cov_road')??(code('state')==='TX'||!code('state')?5:3);
+ if(cr<3-1e-9)E.push(['cov_road','Cover under road ditches must be at least 3 ft (49 CFR 192.327(a), 195.248(a)).']);
+ const crr=n('cov_rr')??5.5;
+ if(crr<3-1e-9)E.push(['cov_rr','Cover under railroad ditches must be at least 3 ft (49 CFR 192.327(a), 195.248(a)).']);
+ const ps=raw('pis')?plPis(raw('pis')):null,gr=plGround(raw('ground')),xs=plXings(raw('xings'));
+ if(typeof ps==='string')E.push(['pis',`Points of intersection: ${ps}.`]);
+ if(typeof gr==='string')E.push(['ground',`Ground profile: ${gr}.`]);
+ if(typeof xs==='string')E.push(['xings',`Crossings: ${xs}.`]);
+ else{const seen=new Set();for(const x of xs){if(seen.has(x.name))E.push(['xings',`Crossings: the name ${x.name} is used twice.`]);seen.add(x.name)}}
+ if(Array.isArray(ps)){
+  const lg=plLegs(ps);
+  lg.forEach((l,i)=>{if(l[2]<50)E.push(['pis',`Points of intersection: leg ${i+1} is ${l[2].toFixed(1)} ft long, under 50 ft (two points too close).`])});
+  for(let i=0;i<lg.length;i++)for(let j=i+2;j<lg.length;j++)if(plCross(lg[i][0],lg[i][1],lg[j][0],lg[j][1]))E.push(['pis',`Points of intersection: legs ${i+1} and ${j+1} cross each other.`]);
+  const L=lg.reduce((t,l)=>t+l[2],0),pp=n('pp_len')??5000,s0=n('sta0')??0,s1=s0+L;
+  if(!(L>=500&&L<=100000))E.push(['pis',`Points of intersection: the line is ${Math.round(L).toLocaleString('en-US')} ft long; we take 500 to 100,000 ft. For a longer line, split it into two orders.`]);
+  else if(pp>=1000&&pp<=6000&&plCeil(L/pp)>PLINE_MAX.pp)E.push(['pp_len',`${plCeil(L/pp)} plan and profile sheets at ${pp.toLocaleString('en-US')} ft; 20 at most. Raise the line on one sheet, or split the line into two orders.`]);
+  if(Array.isArray(xs))for(const x of xs){const h=x.width/2/Math.sin(x.ang*Math.PI/180);
+   if(!(x.sta>=s0+25+h-1e-9&&x.sta<=s1-25-h+1e-9))E.push(['xings',`Crossings: ${x.name} at station ${plSta(x.sta)} is not on the line (stations ${plSta(s0)} to ${plSta(s1)}, its edges 25 ft in from the ends).`])}
+  if(Array.isArray(gr)&&gr.length&&(gr[0][0]>s0+1e-9||gr[gr.length-1][0]<s1-1e-6))
+   E.push(['ground',`Ground profile: the points run from station ${plSta(gr[0][0])} to ${plSta(gr[gr.length-1][0])}; give the ground from ${plSta(s0)} to ${plSta(s1)} at least.`]);
+ }
+ const lat=n('site_lat'),lon=n('site_lon');
+ if((lat==null)!==(lon==null))E.push([lat==null?'site_lat':'site_lon','Give both latitude and longitude, or neither.']);
+ const em=fieldById('eor_email'),ev=em?val(em):'';
+ if(ev&&!/\S+@\S+\.\S+/.test(ev))E.push(['eor_email','The engineer email does not look like an email address.']);
+ return E;
+}
+
+function plineCSV(){
+ const sg=S.signed,src=k=>{
+  if(k==='#no')return sg?sg.no:'';if(k==='#co')return sg?oneLine(sg.co):'';if(k==='#when')return sg?sg.when:'';
+  if(k==='notes')return oneLine(S.v.notes);
+  const f=fieldById(k);if(!f||(f.show&&!f.show(S.v)))return'';
+  const s=val(f);if(s==='')return'';
+  if(PLINE_SEL[k])return PLINE_SEL[k][f.o.indexOf(s)]??'';
+  if(CODES[k])return CODES[k][f.o.indexOf(s)]??'';
+  if(f.t==='num')return String(Number(s));
+  if(k==='xings')return plParts(s).join('; ').toUpperCase();
+  return oneLine(s);
+ };
+ const L=['# CNC pipeline parameter file v0.1 (see PARAMS.md)','# One key and value per line separated by the first comma. Edit in Notepad (not Excel).',
+  `# Exported from the CNC order site on ${today()}. `+(sg?`Order ${sg.no} - scope signed ${sg.when}.`:'DRAFT - scope not signed yet (order_no / client / issue_date blank).'),
+  '# Lines "# key (default ...)" are keys the order site does not ask for. To set one replace the line with key and value.'];
+ const mi=String(S.v.line_mi??'').trim();
+ if(!String(S.v.pis??'').trim())L.push(`# No PIs on the order: the line is ${mi||'?'} miles on the client's route file. Fill in pis from it before CNC-PLINE.`);
+ let g='';
+ for(const [k,grp,from,,,def] of PLINE_SPEC){
+  if(grp!==g){g=grp;L.push('',`# --- ${grp}. ${PLINE_GROUPS[grp]} ---`)}
+  const v=from?src(from):'';
+  L.push(v!==''?`${k},${v}`:k==='pis'?'# pis  (REQUIRED: take the PIs off the route file, X:Y separated by ;)':`# ${k}  (default: ${def})`);
+ }
+ return L.join('\n')+'\n';
+}
+
 Object.assign(P,OTHER_PRODUCTS);
-const productErrors=()=>[...towerErrors(),...liftErrors(),...meterErrors(),...subErrors(),...compErrors(),...lngErrors(),...swpppErrors(),...retailErrors(),...drainErrors(),...roadsErrors(),...dewaterErrors(),...oilyErrors(),...ductErrors(),...leveeErrors(),...soilmixErrors(),...fwallErrors(),...tankfErrors(),...bldgfErrors(),...fenceErrors(),...ugErrors(),...clearErrors(),...earthErrors(),...modelErrors()];
-const ON_SITE=['tower','sub','swppp','retail','clear','earth','meter'];
+const productErrors=()=>[...towerErrors(),...liftErrors(),...meterErrors(),...subErrors(),...compErrors(),...lngErrors(),...swpppErrors(),...retailErrors(),...drainErrors(),...roadsErrors(),...dewaterErrors(),...oilyErrors(),...ductErrors(),...leveeErrors(),...soilmixErrors(),...fwallErrors(),...tankfErrors(),...bldgfErrors(),...fenceErrors(),...ugErrors(),...clearErrors(),...earthErrors(),...modelErrors(),...plineErrors()];
+const ON_SITE=['tower','sub','swppp','retail','clear','earth','meter','pline'];
 
 const PER=180,STEPS=['Set','Inputs','Uploads','Scope','Sign'];
 let S={step:0,prod:null,v:{},files:{},signed:null,ack:{}};
@@ -4989,7 +5259,7 @@ const val=f=>{const x=S.v[f.id];if(x!=null&&String(x).trim()!=='')return String(
 const fieldById=id=>allFields().find(f=>f.id===id);
 const sheets=()=>S.prod?P[S.prod].sheets(S.v):[];
 const adds=()=>{if(!S.prod)return[];const a=P[S.prod].adds;return(typeof a==='function'?a(S.v):a)||[]};   /* a list, or a function of the answers */
-const flatBase=f=>f.base+(f.each?Math.max(0,Math.floor(+S.v[f.field]||0)-f.over)*f.each:0);
+const flatBase=f=>f.base+(f.each?Math.max(0,(f.calc?f.calc(S.v):Math.floor(+S.v[f.field]||0))-f.over)*f.each:0);
 const price=()=>{if(!S.prod)return 0;const f=FLAT[S.prod],n=sheets().filter(s=>s[2]).length;let p=(f?flatBase(f):P[S.prod].base+n*PER)+adds().reduce((t,a)=>t+a[1],0);const rush=/Rush/.test(S.v.tat||'');if(rush)p*=1.35;return f&&!rush?p:Math.round(p/50)*50};
 const money=n=>'$'+n.toLocaleString('en-US');
 const missing=()=>fields().filter(f=>f.req&&!String(S.v[f.id]??'').trim());
@@ -5292,7 +5562,7 @@ function scopeModel(){
  const inputs=fields().filter(f=>!f.eor&&val(f)).map(f=>[f.l,val(f)]);
  if(v.notes&&v.notes.trim())inputs.push(['Notes for this order',v.notes.trim()]);
  const eor=fields().filter(f=>f.eor&&val(f)).map(f=>[f.l,val(f)]);
- const fmt=val(fieldById('fmt'))||'DWG + PDF',tat=val(fieldById('tat'))||'Standard (10 business days)';
+ const fmt=val(fieldById('fmt'))||'DWG + PDF',tat=val(fieldById('tat'))||'Standard (7 business days)';
  return {title:'Scope of work: '+p.name,site:v.site||'',loc:v.loc||'',fmt,
   method:HOW.map(([a,b])=>a+'. '+b),
   deliverables:[...sh.map(s=>s[0]+' '+s[1]),...adds().map(a=>a[0]+': '+a[2])],inputs,eor,

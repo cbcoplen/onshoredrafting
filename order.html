@@ -145,6 +145,35 @@ const COMMON=[
  {id:'fmt',l:'Deliverable format',t:'sel',o:['DWG + PDF','PDF only']},
  {id:'tat',l:'Turnaround',t:'sel',o:['Standard (7 business days)','Rush (2 business days, +35%)'],h:'Rush puts your order at the front of the line.'},
 ];
+/* Survey basis (Chad, Dec 30): the coordinate system, foot, grid or surface, elevation datum and column order of the
+   client's survey, so a survey on NAD 27, UTM, meters or another datum is caught before a kit runs (cnc/INTAKE-PLAN.md,
+   cnc/tools/intake_check.py). Asked on the Uploads step. They go on the scope and the order, not in the parameter CSV.
+   Each starts at "Don't know", so an untouched answer never claims anything. */
+const DK='Don\'t know';
+const SB=[
+ {id:'sb_hz',l:'Survey coordinate system',t:'sel',o:[DK,'NAD 83 state plane, the zone on the Inputs step','NAD 83 state plane, another zone','NAD 27 state plane','UTM','Local or plant grid','Latitude and longitude'],h:'On the survey drawing, often near the north arrow or in the notes'},
+ {id:'sb_ft',l:'Survey units',t:'sel',o:[DK,'US survey feet','International feet','Meters']},
+ {id:'sb_gs',l:'Grid or surface coordinates',t:'sel',o:[DK,'Grid','Surface (scaled; put the scale factor in your notes)']},
+ {id:'sb_vd',l:'Elevation datum',t:'sel',o:[DK,'NAVD 88','NGVD 29','Assumed or local']},
+ {id:'sb_cols',l:'Points file column order',t:'sel',o:[DK,'P, N, E, Z, D (point, northing, easting, elevation, description)','P, E, N, Z, D (easting before northing)','A header row names the columns']},
+];
+const sbOn=()=>!!S.prod&&P[S.prod].up.some(u=>['survey','plan','route','plot','plat'].includes(u[0]));
+const sbRows=()=>sbOn()?SB.map(f=>[f.l,val(f)]):[];
+function sbNotes(){
+ if(!sbOn())return[];
+ const g=id=>val(SB.find(f=>f.id===id)),out=[],dk=SB.filter(f=>val(f)===DK).map(f=>f.l.toLowerCase());
+ if(dk.length)out.push(`Not known at order: ${dk.join(', ')}. We check the survey file for these and confirm them with the client's surveyor before drafting.`);
+ const hz=g('sb_hz'),ft=g('sb_ft'),gs=g('sb_gs'),vd=g('sb_vd'),cols=g('sb_cols');
+ if(/another zone|NAD 27|UTM/.test(hz))out.push('The survey is not on the NAD 83 state plane zone given on the Inputs step. We draw on the survey\'s own coordinates as a local grid and take the vicinity map and the FEMA flood note from the site\'s latitude and longitude. Anything else sent with the order (a route, a plot plan) must be on the same coordinates, or the client\'s surveyor converts it.');
+ if(/Latitude/.test(hz))out.push('Survey points in latitude and longitude are converted to the NAD 83 state plane zone given on the Inputs step before drafting. The client\'s surveyor confirms the conversion.');
+ if(/Meters/.test(ft))out.push('Survey coordinates and elevations in meters are changed to US survey feet before drafting.');
+ if(/International/.test(ft))out.push('The survey is in international feet. It is kept as sent and not mixed with data in US survey feet.');
+ if(/Surface/.test(gs))out.push('The survey is in surface (scaled) coordinates. It is kept as sent, and nothing on grid coordinates is mixed in without the scale factor from the client\'s surveyor.');
+ if(/NGVD/.test(vd))out.push('Elevations are on NGVD 29. FEMA flood elevations are usually on NAVD 88, so the sheets mark any comparison with them CONFIRM.');
+ if(/Assumed/.test(vd))out.push('Elevations are assumed or local. The sheets call them ASSUMED and make no comparison with FEMA flood elevations.');
+ if(/easting before/.test(cols))out.push('The points file lists easting before northing. We put the columns in order before drafting.');
+ return out;
+}
 const isCustom=v=>/^Custom/.test(v.cmp||'');
 const P={
  tower:{name:'Telecom tower site set',d:'New-build tower: compound, access, tower elevation, grounding',base:2400,
@@ -5483,7 +5512,7 @@ function orderText(sent){
  const files=sent?['Attached: '+sent.names.join('; '),...(sent.left.length?['Too large to send with the order, the client emails them: '+sent.left.join('; ')]:[]),...(sent.pdf?[]:['The signed scope PDF could not be made in the client\'s browser. The scope is in the order values below.'])]
   :['Files to attach: signed scope PDF'+(docs.length?'; '+docs.join('; '):'')];
  return [`Order ${g.no}`,`Signed by ${g.name}, ${g.co}, ${g.em} on ${g.when}`,`Fee: ${money(price())}`,...m.eor.map(([a,b])=>`${a}: ${b}`),'',
-  ...files,...(m.accepted.length?['','--- Checks the client accepted ---',...m.accepted]:[]),...(m.gaps.length?['','--- Left for the operators and the engineer to fill in ---',...m.gaps]:[]),'','--- Order values (the CSV holds the same) ---',
+  ...files,...(sbOn()?['','--- Survey basis ---',...sbRows().map(([a,b])=>`${a}: ${b}`)]:[]),...(m.accepted.length?['','--- Checks the client accepted ---',...m.accepted]:[]),...(m.gaps.length?['','--- Left for the operators and the engineer to fill in ---',...m.gaps]:[]),'','--- Order values (the CSV holds the same) ---',
   ...productCSV().split('\n').filter(l=>l&&!l.startsWith('#')).map(l=>{const i=l.indexOf(',');return l.slice(0,i)+': '+l.slice(i+1)})].join('\n');
 }
 function mailHref(){
@@ -5559,7 +5588,7 @@ const navHTML=(back,next,label)=>`<div class="err" id="err"></div><div class="na
 /* One scope model feeds the on-screen scope, the copied text and the PDF. */
 function scopeModel(){
  const p=P[S.prod],v=S.v,sh=sheets().filter(s=>s[2]),ups=p.up.filter(u=>(S.files[u[0]]||[]).length);
- const inputs=fields().filter(f=>!f.eor&&val(f)).map(f=>[f.l,val(f)]);
+ const inputs=fields().filter(f=>!f.eor&&val(f)).map(f=>[f.l,val(f)]).concat(sbRows());
  if(v.notes&&v.notes.trim())inputs.push(['Notes for this order',v.notes.trim()]);
  const eor=fields().filter(f=>f.eor&&val(f)).map(f=>[f.l,val(f)]);
  const fmt=val(fieldById('fmt'))||'DWG + PDF',tat=val(fieldById('tat'))||'Standard (7 business days)';
@@ -5567,7 +5596,7 @@ function scopeModel(){
   method:HOW.map(([a,b])=>a+'. '+b),
   deliverables:[...sh.map(s=>s[0]+' '+s[1]),...adds().map(a=>a[0]+': '+a[2])],inputs,eor,
   docs:ups.map(u=>u[1]+': '+S.files[u[0]].join(', ')),
-  assumptions:['Client-provided survey and reports are accurate and current.',...p.up.filter(u=>!(S.files[u[0]]||[]).length).map(u=>`Not provided: ${u[1]}. The set is drawn without it, and the engineer of record confirms anything it would have shown.`),'The client provides the engineer of record, who reviews, directs and seals the work.','Drawings follow the client\'s title block and CAD standards when provided; otherwise ours.',...(FLAT[S.prod]?[REVISIONS]:['One round of client comments is included. Each further round is a flat fee, agreed before that round starts.']),...(S.prod==='tower'&&/^Yes/.test(v.wall||'')?['The retaining wall is a layout, not over 4 ft from the bottom of the footing to the top. The engineer of record designs and seals the wall.']:[])],
+  assumptions:['Client-provided survey and reports are accurate and current.',...sbNotes(),...p.up.filter(u=>!(S.files[u[0]]||[]).length).map(u=>`Not provided: ${u[1]}. The set is drawn without it, and the engineer of record confirms anything it would have shown.`),'The client provides the engineer of record, who reviews, directs and seals the work.','Drawings follow the client\'s title block and CAD standards when provided; otherwise ours.',...(FLAT[S.prod]?[REVISIONS]:['One round of client comments is included. Each further round is a flat fee, agreed before that round starts.']),...(S.prod==='tower'&&/^Yes/.test(v.wall||'')?['The retaining wall is a layout, not over 4 ft from the bottom of the footing to the top. The engineer of record designs and seals the wall.']:[])],
   exclusions:['Engineering services and the engineering seal. Drawings are prepared for review and sealing by the client\'s engineer of record.','Structural, hydraulic or electrical calculations unless supplied by the engineer of record.','Field survey, geotechnical work and permitting.'],
   accepted:flagsAccepted(),flagnotes:flagsNotes(),gaps:typeof swpppGaps==='function'?swpppGaps():[],
   schedule:[['Turnaround',tat+' from signed scope and complete inputs'],...adds().map(a=>['Included in the fee: '+a[0],money(a[1])]),['Fee (lump sum)',money(price())]]};
@@ -5665,7 +5694,7 @@ function drawPanel(){
  }else if(S.step===1){
   h=`<h2>${esc(P[S.prod].name)}: inputs</h2><p class="lede">${esc(P[S.prod].d)}</p><p class="lede">These set the sheet list and the drafting routine's parameters. Fields marked <span class="req">*</span> are required.</p><div class="grid">${allFields().filter(f=>!f.show||f.show(S.v)).map(fieldHTML).join('')}<div class="f wide"><label for="i_notes">Notes for this order</label><textarea id="i_notes" data-k="notes">${esc(S.v.notes||'')}</textarea></div></div>${flagsHTML()}${navHTML(1,1)}`;
  }else if(S.step===2){
-  h=`<h2>Upload your documents</h2><p class="lede">Required items are marked <span class="req">*</span>. Anything we don't have becomes an assumption in the scope.</p>${P[S.prod].up.map(u=>{const f=S.files[u[0]]||[];return `<div class="up ${f.length?'ok':''}"><b>${esc(u[1])}${u[2]?' <span class="req">*</span>':''}</b><label class="pick" for="u_${u[0]}">${f.length?'Replace':'Choose files'}</label><input type="file" multiple id="u_${u[0]}" data-u="${u[0]}">${u[3]?`<small>${esc(u[3])}</small>`:''}${f.length?`<div class="files">${f.map(esc).join(' · ')}</div>`:''}</div>`}).join('')}<p class="hint">${ORDER_API?`Your files come to us with the order when you sign. If they add up to more than ${mb(ORDER_MAX_BYTES)} MB, the larger ones wait for you to email them.`:'This page lists your files but doesn\'t send them. Attach them when you email your order.'}</p>${flagsHTML()}${navHTML(1,1)}`;
+  h=`<h2>Upload your documents</h2><p class="lede">Required items are marked <span class="req">*</span>. Anything we don't have becomes an assumption in the scope.</p>${P[S.prod].up.map(u=>{const f=S.files[u[0]]||[];return `<div class="up ${f.length?'ok':''}"><b>${esc(u[1])}${u[2]?' <span class="req">*</span>':''}</b><label class="pick" for="u_${u[0]}">${f.length?'Replace':'Choose files'}</label><input type="file" multiple id="u_${u[0]}" data-u="${u[0]}">${u[3]?`<small>${esc(u[3])}</small>`:''}${f.length?`<div class="files">${f.map(esc).join(' · ')}</div>`:''}</div>`}).join('')}<p class="hint">${ORDER_API?`Your files come to us with the order when you sign. If they add up to more than ${mb(ORDER_MAX_BYTES)} MB, the larger ones wait for you to email them.`:'This page lists your files but doesn\'t send them. Attach them when you email your order.'}</p>${sbOn()?`<div class="grid" id="sb"><div class="sec"><h3>About your survey</h3><p>These tell us how to read your survey file. If you don't know an answer, leave Don't know and we'll check with your surveyor.</p></div>${SB.map(fieldHTML).join('')}</div>`:''}${flagsHTML()}${navHTML(1,1)}`;
  }else if(S.step===3){
   h=`<h2>Review the scope</h2><p class="lede">This is the document you'll sign. Go back to change any input and it updates.</p>${scopeHTML()}${exportHTML()}${navHTML(1,1,'Accept and sign')}`;
  }else{

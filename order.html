@@ -174,6 +174,124 @@ function sbNotes(){
  if(/easting before/.test(cols))out.push('The points file lists easting before northing. We put the columns in order before drafting.');
  return out;
 }
+/* Check on upload (Chad, Dec 31: "Then, 3, 1"; cnc/INTAKE-PLAN.md item 5). When the client picks a survey points
+   file (CSV, TXT) or LandXML, the page reads it in the browser (nothing is sent until they sign) and flags what
+   would quietly give a wrong set: columns swapped, meters, NAD 27, UTM, another zone than the one picked, a
+   LandXML in meters or international feet, a proposed surface first. Same rules as cnc/tools/intake_check.py.
+   A flag the client ticks goes on the signed scope as a check they accepted. */
+const SVF={};                                   /* upload key -> [{name, kind, ...summary}] */
+const SV_USFT=1200/3937,SV_GRS=[6378137,0.0818191910428],SV_CLK=[6378206.4,0.0822718542],SV_FE27=2e6*1200/3937;
+const SV_Z={TX4201:[34,-101.5,34+39/60,36+11/60,200000,1000000,34,36.6],TX4202:[31+40/60,-98.5,32+8/60,33+58/60,600000,2000000,31.6,34.6],
+ TX4203:[29+40/60,-(100+20/60),30+7/60,31+53/60,700000,3000000,29.6,32.4],TX4204:[27+50/60,-99,28+23/60,30+17/60,600000,4000000,27.7,30.6],
+ TX4205:[25+40/60,-98.5,26+10/60,27+50/60,300000,5000000,25.8,28.3],LA1701:[30.5,-92.5,31+10/60,32+40/60,1000000,0,30.8,33.1],
+ LA1702:[28.5,-(91+20/60),29+18/60,30+42/60,1000000,0,28.8,31.2]};
+const SV_Z27={TX4201:[34,-101.5,34+39/60,36+11/60],TX4202:[31+40/60,-97.5,32+8/60,33+58/60],TX4203:[29+40/60,-(100+20/60),30+7/60,31+53/60],
+ TX4204:[27+50/60,-99,28+23/60,30+17/60],TX4205:[25+40/60,-98.5,26+10/60,27+50/60],LA1701:[30+40/60,-92.5,31+10/60,32+40/60],LA1702:[28+40/60,-(91+20/60),29+18/60,30+42/60]};
+const SV_ZN={TX4201:'Texas North',TX4202:'Texas North Central',TX4203:'Texas Central',TX4204:'Texas South Central',TX4205:'Texas South',LA1701:'Louisiana North',LA1702:'Louisiana South'};
+const svRad=d=>d*Math.PI/180,svDeg=r=>r*180/Math.PI;
+function svLcc(z,ell,e,n,ft){
+ const[lat0,lon0,p1,p2,fe,fn]=z,[A,ec]=ell,m=a=>Math.cos(a)/Math.sqrt(1-(ec*Math.sin(a))**2),
+  t=a=>Math.tan(Math.PI/4-a/2)/((1-ec*Math.sin(a))/(1+ec*Math.sin(a)))**(ec/2),f=svRad(p1),k=svRad(p2);
+ const n0=(Math.log(m(f))-Math.log(m(k)))/(Math.log(t(f))-Math.log(t(k))),c=A*m(f)/(n0*t(f)**n0),r0=c*t(svRad(lat0))**n0;
+ const x=e*ft-fe,y=r0-(n*ft-fn),rho=Math.sign(n0)*Math.hypot(x,y),th=Math.atan2(x,y),tv=(rho/c)**(1/n0);
+ let ph=Math.PI/2-2*Math.atan(tv);for(let i=0;i<8;i++)ph=Math.PI/2-2*Math.atan(tv*((1-ec*Math.sin(ph))/(1+ec*Math.sin(ph)))**(ec/2));
+ return[svDeg(ph),lon0+svDeg(th/n0)];
+}
+function svUtm(zone,e,n){
+ const[A,ec]=SV_GRS,e2=ec*ec,ep2=e2/(1-e2),k0=0.9996,lon0=-183+6*zone,x=e-500000,M=n/k0,
+  mu=M/(A*(1-e2/4-3*e2**2/64-5*e2**3/256)),e1=(1-Math.sqrt(1-e2))/(1+Math.sqrt(1-e2));
+ const p=mu+(3*e1/2-27*e1**3/32)*Math.sin(2*mu)+(21*e1**2/16-55*e1**4/32)*Math.sin(4*mu)+(151*e1**3/96)*Math.sin(6*mu)+(1097*e1**4/512)*Math.sin(8*mu);
+ const C=ep2*Math.cos(p)**2,T=Math.tan(p)**2,N=A/Math.sqrt(1-e2*Math.sin(p)**2),R=A*(1-e2)/(1-e2*Math.sin(p)**2)**1.5,D=x/(N*k0);
+ const lat=p-(N*Math.tan(p)/R)*(D**2/2-(5+3*T+10*C-4*C**2-9*ep2)*D**4/24+(61+90*T+298*C+45*T**2-252*ep2-3*C**2)*D**6/720);
+ const lon=(D-(1+2*T+C)*D**3/6+(5-2*C+28*T-3*C**2+8*ep2+24*T**2)*D**5/120)/Math.cos(p);
+ return[svDeg(lat),lon0+svDeg(lon)];
+}
+const svInState=(la,lo)=>(la>=25.8&&la<=36.6&&lo>=-106.7&&lo<=-93.5)||(la>=28.8&&la<=33.1&&lo>=-94.1&&lo<=-88.8);
+/* The best reading of one shot for order zone Z: 'zone','meters','nad27','utm','other:XXXX' or 'local'. */
+function svWhere(Z,e,n){
+ if(Math.abs(e)<1e5&&Math.abs(n)<1e5)return'local';
+ const band=SV_Z[Z],ok=(r,b)=>r&&isFinite(r[0])&&svInState(r[0],r[1])&&(!b||(r[0]>=b[0]&&r[0]<=b[1]))&&(!band||(r[0]>=band[6]&&r[0]<=band[7]));
+ const tr=f=>{try{return f()}catch(x){return null}};
+ if(band){
+  if(ok(tr(()=>svLcc(band,SV_GRS,e,n,SV_USFT))))return'zone';
+  if(ok(tr(()=>svLcc(band,SV_GRS,e/SV_USFT,n/SV_USFT,SV_USFT))))return'meters';
+  if(ok(tr(()=>svLcc([...SV_Z27[Z],SV_FE27,0],SV_CLK,e,n,SV_USFT))))return'nad27';
+ }
+ for(const u of[13,14,15,16])for(const s of[1,SV_USFT]){const r=tr(()=>svUtm(u,e*s,n*s));if(ok(r)&&Math.abs(r[1]-(-183+6*u))<=3.2)return'utm'}
+ for(const[k,z]of Object.entries(SV_Z))if(k!==Z&&ok(tr(()=>svLcc(z,SV_GRS,e,n,SV_USFT)),[z[6],z[7]]))return'other:'+k;
+ for(const[k,z]of Object.entries(SV_Z27))if(ok(tr(()=>svLcc([...z,SV_FE27,0],SV_CLK,e,n,SV_USFT)),[SV_Z[k][6],SV_Z[k][7]]))return'nad27';
+ return'local';
+}
+const svNum=s=>{const v=parseFloat(String(s).replace(/,/g,''));return /^\s*-?[\d,]*\.?\d+(e-?\d+)?\s*$/i.test(String(s))&&isFinite(v)?v:null};
+/* A points file or LandXML, read as the kits read it: summary {kind, rows, head, cols, order, pts:[[n,e,z]], codes, xml...}. */
+function svParse(name,text){
+ const out={name,kind:/\.(xml|landxml)$/i.test(name)||/<LandXML/i.test(text.slice(0,2000))?'xml':'pts'};
+ if(out.kind==='xml'){
+  out.metric=/<Metric\b/.test(text);const im=text.match(/<Imperial\b[^>]*linearUnit="([^"]+)"/);out.foot=im?im[1]:'';
+  out.surfs=[...text.matchAll(/<Surface\b[^>]*name="([^"]*)"[\s\S]*?<\/Surface>/g)].map(m=>({name:m[1],faces:/<F\b/.test(m[0]),body:m[0]}));
+  const s=out.surfs.find(x=>x.faces);out.used=s?s.name:'';
+  out.pts=[...(s?s.body:text).matchAll(s?/<P\b[^>]*>([^<]+)<\/P>/g:/<CgPoint\b[^>]*>([^<]+)<\/CgPoint>/g)].map(m=>m[1].trim().split(/\s+/).map(Number)).filter(v=>v.length>=3&&v.every(isFinite)).map(v=>[v[0],v[1],v[2]]);
+  return out;
+ }
+ const lines=text.split(/\r?\n/).map(l=>l.replace(/^\uFEFF/,'').trim()).filter(l=>l&&!l.startsWith('#')&&l.replace(/[,;\t ]/g,''));
+ const split=l=>/,/.test(l)?l.split(','):/\t/.test(l)?l.split('\t'):/;/.test(l)?l.split(';'):l.split(/\s+/);
+ let rows=lines.map(l=>split(l).map(c=>c.trim().replace(/^"|"$/g,'')));
+ if(rows.length&&rows[0].filter(c=>svNum(c)!==null).length<2){out.head=rows[0].map(c=>c.toUpperCase());rows=rows.slice(1)}
+ out.rows=rows.length;
+ if(!rows.length)return out;
+ const cnt={};rows.forEach(r=>cnt[r.length]=(cnt[r.length]||0)+1);out.cols=+Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0][0];
+ const col=names=>out.head?out.head.findIndex(c=>names.includes(c)):-1;
+ let cands=[];
+ if(out.head){const n=col(['N','NORTHING','NORTH','Y']),e=col(['E','EASTING','EAST','X']),z=col(['Z','ELEV','ELEVATION','EL']);if(n>=0&&e>=0&&z>=0)cands.push(['HEADER',n,e,z]);else out.badhead=true}
+ if(out.cols>=4)cands.push(['PNEZD',1,2,3],['PENZD',2,1,3]);
+ if(out.cols>=3)cands.push(['NEZ',0,1,2],['ENZ',1,0,2]);
+ out.cands=cands.map(([o,n,e,z])=>({o,pts:rows.map(r=>[svNum(r[n]),svNum(r[e]),svNum(r[z])]).filter(p=>p.every(v=>v!==null))}));
+ out.codes=out.cols>=5?rows.map(r=>String(r[4]||'').toUpperCase()):[];
+ return out;
+}
+const svTally=(Z,pts)=>{const t={},st=Math.max(1,Math.floor(pts.length/150));for(let i=0;i<pts.length;i+=st){const w=svWhere(Z,pts[i][1],pts[i][0]);t[w]=(t[w]||0)+1}return t};
+const svTop=t=>Object.entries(t).sort((a,b)=>b[1]-a[1])[0]?.[0]||'local';
+function svOrderZone(){const m=String(S.v.crs||'').match(/\((\d{4})\)/);if(!m)return'';const s=/Louisiana/.test(S.v.crs)?'LA':'TX';return SV_Z[s+m[1]]?s+m[1]:''}
+/* Flags for one parsed file, against the order's zone and the client's survey answers. */
+function svFlags(u,f){
+ const Z=svOrderZone(),zn=Z?`NAD 83 ${SV_ZN[Z]}`:'the zone you picked',A=id=>String(S.v[id]||''),F=[],k=s=>`sv_${u}_${f.name}_${s}`;
+ const said=(id,re)=>re.test(A(id));
+ if(f.kind==='xml'){
+  if(f.metric)F.push({k:k('m'),lvl:'stop',msg:`${f.name} is in meters. Our drawing routines read LandXML in US survey feet. Send it in feet, or we change it to feet before drafting.`});
+  else if(f.foot&&!/USSurveyFoot/i.test(f.foot)&&!said('sb_ft',/International/))F.push({k:k('f'),lvl:'confirm',msg:`${f.name} says its unit is "${f.foot}", not the US survey foot. In state plane that moves the site about 2 ft for every million feet of coordinate. Ask your surveyor which foot it is.`});
+  if(f.surfs.length>1)F.push({k:k('s'),lvl:/\b(FG|PROP|PROPOSED|DESIGN|FINISH|SUBGRADE)/i.test(f.used)?'stop':'confirm',msg:`${f.name} holds ${f.surfs.length} surfaces (${f.surfs.map(s=>s.name||'no name').join(', ')}). We read the first one with triangles, "${f.used}", as the existing ground. Make sure that one is the existing ground, not a proposed one.`});
+  if(!f.surfs.some(s=>s.faces)&&f.pts.length)F.push({k:k('c'),lvl:'note',msg:`${f.name} has no surface with triangles. We build the ground from its ${f.pts.length} points.`});
+ }else{
+  if(!f.rows)return[{k:k('0'),lvl:'stop',msg:`${f.name} has no rows of numbers (a scanned file, or the wrong file). Send the surveyor's points file.`}];
+  if(f.badhead)F.push({k:k('h'),lvl:'stop',msg:`The header row of ${f.name} names no northing, easting and elevation columns we know. Send it as point, northing, easting, elevation, description.`});
+ }
+ let best=null;
+ for(const c of f.kind==='xml'?[{o:'XML',pts:f.pts}]:f.cands){const t=svTally(Z,c.pts),sc=(t.zone||0)*3+(t.meters||0)*2+Object.entries(t).filter(([w])=>!['zone','meters','local'].includes(w)).reduce((a,[,v])=>a+v,0);if(!best||sc>best.sc)best={...c,t,sc}}
+ if(!best||!best.pts.length)return F;
+ const top=svTop(best.t);
+ if(f.kind==='pts'&&!f.head&&best.o!=='PNEZD'&&top!=='local'&&!said('sb_cols',/easting before/))
+  F.push({k:k('o'),lvl:'stop',msg:`${f.name} has no header row and reads with easting before northing (${best.o}). We read files with no header as point, northing, easting, elevation, description, so we reorder it before drafting. Tick to confirm the columns are easting first.`});
+ if(top==='meters'&&!said('sb_ft',/Meters/))F.push({k:k('u'),lvl:'stop',msg:`${f.name} reads as ${zn} in meters, not feet. We change it to US survey feet before drafting. Tick to confirm it is in meters.`});
+ if(top==='nad27'&&!said('sb_hz',/NAD 27/))F.push({k:k('27'),lvl:'stop',msg:`${f.name} reads as NAD 27 state plane, not ${zn}. The two differ by tens of feet or more on the ground. Ask your surveyor for NAD 83, or tick to have us draw on the survey's own coordinates with the vicinity map taken from the site's latitude and longitude.`});
+ if(top==='utm'&&!said('sb_hz',/UTM/))F.push({k:k('utm'),lvl:'stop',msg:`${f.name} reads as UTM, not ${zn}. Ask your surveyor for NAD 83 state plane, or tick to have us draw on the survey's own coordinates (changed to feet) with the vicinity map taken from the site's latitude and longitude.`});
+ if(top.startsWith('other:')&&!said('sb_hz',/another zone/))F.push({k:k('z'),lvl:'stop',msg:`${f.name} lands in NAD 83 ${SV_ZN[top.slice(6)]}, not ${zn}. Change the coordinate system on the Inputs step, or tick if the survey really is in another zone.`});
+ if(top==='local'&&said('sb_hz',/NAD 83 state plane, the zone/))F.push({k:k('l'),lvl:'confirm',msg:`${f.name} does not land in ${zn}: its numbers look like a local or plant grid. Tick if that is right; the vicinity map then needs the site's latitude and longitude.`});
+ const zs=best.pts.map(p=>p[2]),zero=zs.filter(z=>z===0).length;
+ if(zero)F.push({k:k('0z'),lvl:'note',msg:`${f.name}: ${zero} shot${zero>1?'s are':' is'} at elevation 0. We leave them out as shots with no elevation.`});
+ const odd=[...new Set((f.codes||[]).filter(c=>/^(INV|TOP|TW|PP|UP|LP|TREE|TR|BLDG|ROOF|OH|WIRE)\b/.test(c)))];
+ if(odd.length)F.push({k:k('cd'),lvl:'note',msg:`${f.name} has shots coded ${odd.slice(0,8).join(', ')}, which may not be ground. We leave out shots coded NG; we check these by hand.`});
+ return F;
+}
+const fileFlags=()=>S.prod?P[S.prod].up.flatMap(u=>(S.files[u[0]]||[]).length?(SVF[u[0]]||[]).flatMap(f=>svFlags(u[0],f)):[]):[];
+const allFlags=()=>[...productFlags(),...fileFlags()];
+async function svRead(u,files){
+ SVF[u]=[];
+ for(const f of files){
+  if(!/\.(csv|txt|xyz|pnt|xml|landxml)$/i.test(f.name)||f.size>30e6)continue;
+  try{const t=await(f.slice?f.slice(0,4e6):f).text();SVF[u].push(svParse(f.name,t))}catch(x){}
+ }
+ drawFlags();drawSteps();
+}
 const isCustom=v=>/^Custom/.test(v.cmp||'');
 const P={
  tower:{name:'Telecom tower site set',d:'New-build tower: compound, access, tower elevation, grounding',base:2400,
@@ -199,6 +317,19 @@ const P={
    {id:'parcel_l',l:'Parcel length, north-south (ft)',t:'num'},
    {id:'lease_x',l:'Lease SW corner, east of parcel SW corner (ft)',t:'num',h:'Blank = lease centered'},
    {id:'lease_y',l:'Lease SW corner, north of parcel SW corner (ft)',t:'num',h:'Blank = lease centered'},
+   {t:'sec',l:'For the title sheet and zoning',h:'Optional. What the city and your client look for first on T-1 and C-1. Leave any blank and the sheet says CONFIRM or PENDING.'},
+   {id:'carrier_1',l:'Carrier 1 name',t:'text',h:'Up to 16 characters. Blank = CARRIER 1'},
+   {id:'carrier_2',l:'Carrier 2 name',t:'text',show:v=>+(v.car||1)>=2},
+   {id:'carrier_3',l:'Carrier 3 name',t:'text',show:v=>+(v.car||1)>=3},
+   {id:'carrier_4',l:'Carrier 4 name',t:'text',show:v=>+(v.car||1)>=4},
+   {id:'jurisdiction',l:'City or county that reviews the tower',t:'text'},
+   {id:'zoning',l:'Zoning district',t:'text'},
+   {id:'parcel_id',l:'Parcel or tax ID',t:'text'},
+   {id:'owner',l:'Property owner',t:'text'},
+   {id:'applicant',l:'Applicant or tower owner',t:'text',h:'Blank = your company'},
+   {id:'faa_asn',l:'FAA study number (ASN)',t:'text',h:'Blank = PENDING'},
+   {id:'fcc_asr',l:'FCC antenna structure registration number',t:'text',h:'Blank = PENDING'},
+   {id:'fall_zone',l:'Fall zone the city asks for (ft)',t:'num',h:'Drawn around the tower on the site plan. Blank = the tower\'s overall height'},
    {t:'sec',l:'Your engineer of record',h:'Optional. The engineer on your team who reviews, directs and seals the set, so we know who to ask for input.'},
    {id:'eor_name',l:'Engineer name',t:'text',eor:1},
    {id:'eor_firm',l:'Engineering firm',t:'text',eor:1},
@@ -223,10 +354,13 @@ const PKEYS=[
  ['order_no','A','#no','CNC-0000-0000'],['client','A','#co','TBD'],['project_no','A','project_no'],['issue_date','A','#when','blank'],
  ['issue_desc','A',null,'ISSUED FOR REVIEW'],['rev','A',null,'A'],['drawn_by','A',null,'CNC'],['sheet_size','A',null,'ANSI_D'],
  ['site_lat','A','site_lat','blank'],['site_lon','A','site_lon','blank'],['notes','A','notes'],
+ ['parcel_id','A','parcel_id','blank'],['owner','A','owner','blank'],['jurisdiction','A','jurisdiction','blank'],['zoning','A','zoning','blank'],
+ ['applicant','A','applicant','blank'],['faa_asn','A','faa_asn','blank'],['fcc_asr','A','fcc_asr','blank'],['fall_zone','A','fall_zone','blank'],
  ['tower_type','B','ttype'],['tower_height','B','th'],['lightning_rod','B',null,'Y'],['lightning_rod_len','B',null,'10'],
  ['ss_base_face','B',null,'derived'],['ss_top_face','B',null,'5'],['guy_radius','B',null,'derived'],['guy_levels','B',null,'derived'],
  ['tower_x','B',null,'derived'],['tower_y','B',null,'derived'],
  ['carriers','C','car'],['rad_1','C',null,'derived'],['rad_2','C',null,'derived'],['rad_3','C',null,'derived'],['rad_4','C',null,'derived'],
+ ['carrier_1','C','carrier_1','blank'],['carrier_2','C','carrier_2','blank'],['carrier_3','C','carrier_3','blank'],['carrier_4','C','carrier_4','blank'],
  ['foundation','D','fdn'],['fdn_size','D',null,'derived'],
  ['compound','E','cmp'],['compound_w','E','compound_w','derived'],['compound_l','E','compound_l','derived'],['lease_area','E','lease','derived'],
  ['lease_w','E',null,'derived'],['lease_l','E',null,'derived'],['parcel_w','E','parcel_w','blank'],['parcel_l','E','parcel_l','blank'],
@@ -5451,16 +5585,16 @@ function towerFlags(){
 }
 const productFlags=()=>S.prod==='tower'?towerFlags():S.prod==='lift'?liftFlags():S.prod==='retail'?retailFlags():S.prod==='swppp'?swpppFlags():[];
 const flagAcked=f=>f.lvl==='note'||(S.ack&&S.ack[f.k]===f.msg);
-const flagsPending=()=>productFlags().filter(f=>!flagAcked(f));
+const flagsPending=()=>allFlags().filter(f=>!flagAcked(f));
 const FLAG_HEAD={stop:'Check this before you go on',confirm:'Please confirm',note:'Note'},FLAG_OK={stop:'Proceed as entered',confirm:'I understand, proceed'};
 function flagsHTML(){
- const F=productFlags();if(!F.length)return'<div id="flags"></div>';
+ const F=allFlags();if(!F.length)return'<div id="flags"></div>';
  return `<div id="flags" class="flags" role="region" aria-label="Checks on your inputs">${F.map(f=>`<div class="flag ${f.lvl}" data-flag="${f.k}"><b>${FLAG_HEAD[f.lvl]}</b><p>${esc(f.msg)}</p>${f.lvl==='note'?'':`<label class="ack"><input type="checkbox" data-ack="${f.k}" ${flagAcked(f)?'checked':''}> ${FLAG_OK[f.lvl]}${f.lvl==='stop'?' (this goes on the signed scope)':''}</label>`}</div>`).join('')}</div>`;
 }
 function drawFlags(){const el=$('#flags');if(el)el.outerHTML=flagsHTML()}
 /* What the client accepted, for the scope, the order and the CSV. */
-const flagsAccepted=()=>productFlags().filter(f=>f.lvl!=='note'&&flagAcked(f)).map(f=>(f.lvl==='stop'?'Proceeded as entered: ':'Confirmed: ')+f.msg);
-const flagsNotes=()=>productFlags().filter(f=>f.lvl==='note').map(f=>f.msg);
+const flagsAccepted=()=>allFlags().filter(f=>f.lvl!=='note'&&flagAcked(f)).map(f=>(f.lvl==='stop'?'Proceeded as entered: ':'Confirmed: ')+f.msg);
+const flagsNotes=()=>allFlags().filter(f=>f.lvl==='note').map(f=>f.msg);
 
 function towerCSV(){
  const sg=S.signed,src=k=>{
@@ -5765,8 +5899,8 @@ document.addEventListener('click',e=>{
 const shownIds=()=>S.prod?allFields().filter(f=>f.id&&(!f.show||f.show(S.v))).map(f=>f.id).join():'';
 document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){const was=shownIds();S.v[k]=e.target.value;e.target.classList.remove('bad');
  if(k==='cmp'||shownIds()!==was){drawPanel();save();document.getElementById('i_'+k)?.focus();return}drawIdx();drawFlags();drawSteps();save()}});
-document.addEventListener('change',e=>{const a=e.target.dataset.ack;if(a){const f=productFlags().find(x=>x.k===a);S.ack=S.ack||{};if(e.target.checked&&f)S.ack[a]=f.msg;else delete S.ack[a];drawSteps();save();const er=$('#err');if(er&&!flagsPending().length)er.textContent='';return}
- const u=e.target.dataset.u;if(u){FILES[u]=[...e.target.files];S.files[u]=FILES[u].map(f=>f.name);drawPanel()}});
+document.addEventListener('change',e=>{const a=e.target.dataset.ack;if(a){const f=allFlags().find(x=>x.k===a);S.ack=S.ack||{};if(e.target.checked&&f)S.ack[a]=f.msg;else delete S.ack[a];drawSteps();save();const er=$('#err');if(er&&!flagsPending().length)er.textContent='';return}
+ const u=e.target.dataset.u;if(u){FILES[u]=[...e.target.files];S.files[u]=FILES[u].map(f=>f.name);drawPanel();svRead(u,FILES[u])}});
 drawPanel();
 }
 </script>

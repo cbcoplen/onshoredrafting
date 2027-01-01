@@ -108,6 +108,7 @@ aside{position:sticky;top:16px}
 .tot .big{font-family:"Barlow Condensed",sans-serif;font-size:34px;line-height:1;white-space:nowrap}
 .tot small{grid-column:1/-1;color:var(--mute);font-size:13px}
 .tot .vol{color:var(--ink);font-weight:600}
+.tot .pay{color:var(--ink)}
 .tot a.ask{grid-column:1/-1;color:var(--blue);font-size:14px;font-weight:600;min-height:24px}
 .empty{padding:0 20px 20px;opacity:.85}
 </style>
@@ -5639,13 +5640,17 @@ function exportHTML(){
 const MAIL='cbcoplen@msn.com';
 /* Chad (Dec 17): what one price covers, said beside the price on the flat-priced sets and in their scope. */
 const EXTRA_ROUND=250,REVISIONS=`One round of revisions is included. Send your comments as one marked-up set and we'll make the fixes. A change to the job itself, like a new layout, a different lot or building, added sheets, or new survey or design inputs, is a change order, priced before we start. Each extra round of comments is a flat ${money(EXTRA_ROUND)}.`;
+/* Chad (Dec 30): payment terms, the same words beside the fee, in the scope, the signed PDF and the order email.
+   "50% when the scope is signed, the rest on delivery" with an emailed invoice; "work starts as soon as the 50% is received." */
+const PAYMENT='Payment: 50% of the fee when the scope is signed and the rest on delivery, each by an emailed invoice. Work starts as soon as the first 50% is received.';
+const payParts=()=>{const p=price(),a=Math.round(p/2);return [a,p-a]};
 /* The question link opens an email to MAIL; the address shows only in the client's mail program, not as page text. */
 const askHTML=()=>`<a class="ask" id="ask" href="mailto:${MAIL}?subject=${encodeURIComponent('Question before ordering'+(S.prod?': '+P[S.prod].name:''))}">Questions before you order?</a>`;
 function orderText(sent){
  const g=S.signed,m=scopeModel(),docs=m.docs;
  const files=sent?['Attached: '+sent.names.join('; '),...(sent.left.length?['Too large to send with the order, the client emails them: '+sent.left.join('; ')]:[]),...(sent.pdf?[]:['The signed scope PDF could not be made in the client\'s browser. The scope is in the order values below.'])]
   :['Files to attach: signed scope PDF'+(docs.length?'; '+docs.join('; '):'')];
- return [`Order ${g.no}`,`Signed by ${g.name}, ${g.co}, ${g.em} on ${g.when}`,`Fee: ${money(price())}`,...m.eor.map(([a,b])=>`${a}: ${b}`),'',
+ return [`Order ${g.no}`,`Signed by ${g.name}, ${g.co}, ${g.em} on ${g.when}`,`Fee: ${money(price())}`,`Payment: 50% now, ${money(payParts()[0])}, by emailed invoice (work starts when received); the rest, ${money(payParts()[1])}, on delivery`,...m.eor.map(([a,b])=>`${a}: ${b}`),'',
   ...files,...(sbOn()?['','--- Survey basis ---',...sbRows().map(([a,b])=>`${a}: ${b}`)]:[]),...(m.accepted.length?['','--- Checks the client accepted ---',...m.accepted]:[]),...(m.gaps.length?['','--- Left for the operators and the engineer to fill in ---',...m.gaps]:[]),'','--- Order values (the CSV holds the same) ---',
   ...productCSV().split('\n').filter(l=>l&&!l.startsWith('#')).map(l=>{const i=l.indexOf(',');return l.slice(0,i)+': '+l.slice(i+1)})].join('\n');
 }
@@ -5689,7 +5694,7 @@ function sendHTML(){
  if(!ORDER_API)return mailHTML();
  const s=SEND||{state:'sending'},g=S.signed;
  if(s.state==='sending')return `<div class="exp" id="send" role="status"><h3>Sending your order…</h3><p>Your signed scope, the order file and your documents are on their way to us. Keep this page open for a moment.</p></div>`;
- if(s.state==='sent')return `<div class="exp sent" id="send" role="status"><h3>Order sent</h3><p>We have order ${esc(g.no)}, with ${s.pdf?'your signed scope, ':''}the order file${docCount(s)}. We'll reply to ${esc(g.em)}. There's nothing for you to email.</p>${s.left.length?`<p><b>Still to send:</b> ${esc(s.left.join(', '))} ${s.left.length>1?'were':'was'} too large to go with the order (${mb(ORDER_MAX_BYTES)} MB in all). <a href="${esc(filesMail(s.left))}" id="mailfiles">Email ${s.left.length>1?'them':'it'} to us</a> with your order number.</p>`:''}</div>`;
+ if(s.state==='sent')return `<div class="exp sent" id="send" role="status"><h3>Order sent</h3><p>We have order ${esc(g.no)}, with ${s.pdf?'your signed scope, ':''}the order file${docCount(s)}. We'll email the invoice for the first 50%, ${esc(money(payParts()[0]))}, to ${esc(g.em)}, and work starts as soon as it's received. There's nothing for you to email.</p>${s.left.length?`<p><b>Still to send:</b> ${esc(s.left.join(', '))} ${s.left.length>1?'were':'was'} too large to go with the order (${mb(ORDER_MAX_BYTES)} MB in all). <a href="${esc(filesMail(s.left))}" id="mailfiles">Email ${s.left.length>1?'them':'it'} to us</a> with your order number.</p>`:''}</div>`;
  return `<div class="exp" id="send" role="alert"><h3>Your order hasn't reached us yet</h3><p>${esc(s.msg)} Your scope is signed. Try again, or email the order to us.</p>
  <div class="nav"><button class="btn" id="resend">Try again</button><a class="btn ghost" id="mail" href="${esc(mailHref())}">Email this order</a><button class="btn ghost" id="cpord">Copy order</button></div><p class="hint" id="ordmsg" role="status">If no email opens, copy the order and send it to ${MAIL}.</p></div>`;
 }
@@ -5709,7 +5714,7 @@ function drawIdx(){
  const f=S.prod&&FLAT[S.prod],rush=/Rush/.test(S.v.tat||'');
  const how=f?(f.each?`Flat price for up to ${f.over} ${f.unit}, plus ${money(f.each)} for each ${f.one} after ${f.over}, all sheets included`:'Flat price for the set, all sheets included'):'Lump sum for the set, set by the sheets you need';
  $('#tot').innerHTML=(S.prod?`<span>Fixed fee</span><span class="big">${money(price())}</span><small>${how}${adds().map(a=>`, plus ${money(a[1])} for the ${esc(a[0])}`).join('')}${rush?', with rush (+35%)':''}. Never billed by the hour.</small>`
-  +(f?`<small class="rev">${esc(REVISIONS)}</small><small class="vol">Ask about volume discounts.</small>`:''):'<small>The fee appears with the sheet list.</small>')+askHTML();
+  +`<small class="pay">${esc(PAYMENT)}</small>`+(f?`<small class="rev">${esc(REVISIONS)}</small><small class="vol">Ask about volume discounts.</small>`:''):'<small>The fee appears with the sheet list.</small>')+askHTML();
 }
 function fieldHTML(f){
  if(f.t==='sec')return `<div class="sec"><h3>${esc(f.l)}</h3>${f.h?`<p>${esc(f.h)}</p>`:''}</div>`;
@@ -5733,7 +5738,9 @@ function scopeModel(){
   assumptions:['Client-provided survey and reports are accurate and current.',...sbNotes(),...p.up.filter(u=>!(S.files[u[0]]||[]).length).map(u=>`Not provided: ${u[1]}. The set is drawn without it, and the engineer of record confirms anything it would have shown.`),'The client provides the engineer of record, who reviews, directs and seals the work.','Drawings follow the client\'s title block and CAD standards when provided; otherwise ours.',...(FLAT[S.prod]?[REVISIONS]:['One round of client comments is included. Each further round is a flat fee, agreed before that round starts.']),...(S.prod==='tower'&&/^Yes/.test(v.wall||'')?['The retaining wall is a layout, not over 4 ft from the bottom of the footing to the top. The engineer of record designs and seals the wall.']:[])],
   exclusions:['Engineering services and the engineering seal. Drawings are prepared for review and sealing by the client\'s engineer of record.','Structural, hydraulic or electrical calculations unless supplied by the engineer of record.','Field survey, geotechnical work and permitting.'],
   accepted:flagsAccepted(),flagnotes:flagsNotes(),gaps:typeof swpppGaps==='function'?swpppGaps():[],
-  schedule:[['Turnaround',tat+' from signed scope and complete inputs'],...adds().map(a=>['Included in the fee: '+a[0],money(a[1])]),['Fee (lump sum)',money(price())]]};
+  schedule:[['Turnaround',tat+' from the first 50% payment and complete inputs'],...adds().map(a=>['Included in the fee: '+a[0],money(a[1])]),['Fee (lump sum)',money(price())],
+   ['Payment when the scope is signed','50% of the fee, '+money(payParts()[0])+', by emailed invoice. Work starts as soon as it is received.'],
+   ['Payment on delivery','The rest, '+money(payParts()[1])+', by emailed invoice when the set is delivered.']]};
 }
 function scopeHTML(){
  const m=scopeModel(),ul=a=>`<ul>${a.map(x=>`<li>${esc(x)}</li>`).join('')||'<li>None</li>'}</ul>`,tb=a=>`<table>${a.map(r=>`<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}</table>`;
@@ -5788,7 +5795,7 @@ function scopePDF(J){
  head('Schedule and fee');table(m.schedule);
  /* authorization */
  room(sg?290:70);head('Authorization');
- para(`By signing, the client authorizes ${FIRM} to perform the work above for the lump-sum fee shown.`);y+=6;
+ para(`By signing, the client authorizes ${FIRM} to perform the work above for the lump-sum fee shown, paid 50% when the scope is signed and the rest on delivery, each by an emailed invoice. Work starts as soon as the first 50% is received.`);y+=6;
  if(sg){
   table([['Signed by',sg.name],...(sg.title&&sg.title!=='—'?[['Title',sg.title]]:[]),['Company',sg.co],['Email',sg.em],['Date',sg.when]]);
   const bx=ML,by=y+4,bw=240,bh=70;room(bh+30);
@@ -5817,7 +5824,7 @@ async function savePDF(){
 }
 window.__cncScopePDF=()=>loadJsPdf().then(scopePDF);
 
-const howHTML=()=>`<div class="how"><h3>How your set is made</h3><dl>${HOW.map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl><p class="fine">One fixed price per set, agreed in a signed scope. No hourly billing, and no surprises after you sign.</p></div>`;
+const howHTML=()=>`<div class="how"><h3>How your set is made</h3><dl>${HOW.map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl><p class="fine">One fixed price per set, agreed in a signed scope. Half is invoiced when you sign and the rest on delivery. No hourly billing, and no surprises after you sign.</p></div>`;
 
 function drawPanel(){
  const el=$('#panel');let h='';
@@ -5832,7 +5839,7 @@ function drawPanel(){
  }else if(S.step===3){
   h=`<h2>Review the scope</h2><p class="lede">This is the document you'll sign. Go back to change any input and it updates.</p>${scopeHTML()}${exportHTML()}${navHTML(1,1,'Accept and sign')}`;
  }else{
-  h=`<h2>Sign the scope</h2><p class="lede">Your signature authorizes the work at the fee shown.${ORDER_API?' Signing sends the order to us.':''}</p><div class="grid"><div class="hp" aria-hidden="true"><label for="hp_web">Leave this empty</label><input id="hp_web" tabindex="-1" autocomplete="off"></div><div class="f"><label for="sn">Full name <span class="req">*</span></label><input id="sn" autocomplete="name"></div><div class="f"><label for="st">Title</label><input id="st"></div><div class="f"><label for="sc">Company <span class="req">*</span></label><input id="sc" autocomplete="organization"></div><div class="f"><label for="se">Email <span class="req">*</span></label><input id="se" type="email" autocomplete="email"></div><div class="f wide"><label>Signature <span class="req">*</span></label><canvas id="sig" aria-label="Signature pad"></canvas><button class="btn ghost" id="clr" style="align-self:flex-start;margin-top:6px">Clear signature</button></div><label class="chk f wide"><input type="checkbox" id="agree"> I've read the scope, including how the drawings are made and the exclusions, and authorize the work for ${money(price())}.</label></div>${navHTML(1,1,ORDER_API?'Sign and send order':'Sign')}`;
+  h=`<h2>Sign the scope</h2><p class="lede">Your signature authorizes the work at the fee shown. We email an invoice for the first 50%, and work starts as soon as it's received.${ORDER_API?' Signing sends the order to us.':''}</p><div class="grid"><div class="hp" aria-hidden="true"><label for="hp_web">Leave this empty</label><input id="hp_web" tabindex="-1" autocomplete="off"></div><div class="f"><label for="sn">Full name <span class="req">*</span></label><input id="sn" autocomplete="name"></div><div class="f"><label for="st">Title</label><input id="st"></div><div class="f"><label for="sc">Company <span class="req">*</span></label><input id="sc" autocomplete="organization"></div><div class="f"><label for="se">Email <span class="req">*</span></label><input id="se" type="email" autocomplete="email"></div><div class="f wide"><label>Signature <span class="req">*</span></label><canvas id="sig" aria-label="Signature pad"></canvas><button class="btn ghost" id="clr" style="align-self:flex-start;margin-top:6px">Clear signature</button></div><label class="chk f wide"><input type="checkbox" id="agree"> I've read the scope, including how the drawings are made and the exclusions, and authorize the work for ${money(price())}, paid 50% when I sign and the rest on delivery.</label></div>${navHTML(1,1,ORDER_API?'Sign and send order':'Sign')}`;
  }
  el.innerHTML=h;drawSteps();drawIdx();if(S.step===4&&!S.signed)initSig();save();
 }
